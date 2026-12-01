@@ -1,0 +1,12 @@
+# Standalone synthesis check of nn_accel_avmm (no pin assignments).
+# Run: quartus_syn nn_accel_syn
+set_global_assignment -name FAMILY "Agilex 5"
+set_global_assignment -name DEVICE A5EB013BB23BE4SCS
+set_global_assignment -name TOP_LEVEL_ENTITY nn_accel_avmm
+set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
+set_global_assignment -name VHDL_FILE ../rtl/nn_accel_pkg.vhd
+set_global_assignment -name VHDL_FILE ../rtl/nn_accel_avmm.vhd
+set_global_assignment -name SDC_FILE nn_accel.sdc
+set_global_assignment -name VIRTUAL_PIN ON -to *
+set_global_assignment -name PWRMGT_VOLTAGE_OUTPUT_FORMAT "LINEAR FORMAT"
+set_global_assignment -name PWRMGT_LINEAR_FORMAT_N "-12"

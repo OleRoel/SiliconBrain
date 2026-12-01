@@ -1,0 +1,12 @@
+packages: .
+
+-- Match the clash-prelude already in the store and the clash-ghc compiler.
+constraints:
+    clash-prelude == 1.10.2
+  , clash-lib     == 1.10.2
+  , clash-ghc     == 1.10.2
+
+write-ghc-environment-files: never
+
+package silicon-brain
+  optimization: 2

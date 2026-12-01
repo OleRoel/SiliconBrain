@@ -1,0 +1,87 @@
+# TRDB-D5M bring-up test on the DE25-Nano (no HPS). Camera on the GPIO1 header.
+# Pin locations: DE25-Nano user manual rev B, Tables 3-6, 3-8..3-10, 3-12.
+# D5M header pin n -> GPIO1_D[n-1] (n = 1..10), GPIO1_D[n-3] (n = 13..28).
+set_global_assignment -name FAMILY "Agilex 5"
+set_global_assignment -name DEVICE A5EB013BB23BE4SCS
+set_global_assignment -name TOP_LEVEL_ENTITY cam_test_top
+set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name USE_CONF_DONE SDM_IO16
+set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"
+set_global_assignment -name ACTIVE_SERIAL_CLOCK AS_FREQ_125MHZ
+set_global_assignment -name DEVICE_INITIALIZATION_CLOCK OSC_CLK_1_125MHZ
+set_global_assignment -name PWRMGT_VOLTAGE_OUTPUT_FORMAT "LINEAR FORMAT"
+set_global_assignment -name PWRMGT_LINEAR_FORMAT_N "-12"
+set_global_assignment -name VHDL_FILE ../../hw/cam/rtl/i2c_byte_engine.vhd
+set_global_assignment -name VHDL_FILE ../../hw/cam/rtl/d5m_i2c_config.vhd
+set_global_assignment -name VHDL_FILE ../../hw/cam/rtl/d5m_frame_stats.vhd
+set_global_assignment -name VHDL_FILE ../../hw/cam/rtl/cam_test_top.vhd
+set_global_assignment -name IP_FILE ip/reset_release.ip
+set_global_assignment -name SDC_FILE cam_test.sdc
+
+# Board I/O
+set_location_assignment PIN_V16  -to CLOCK1_50
+set_location_assignment PIN_C8   -to KEY[0]
+set_location_assignment PIN_C11  -to KEY[1]
+set_location_assignment PIN_DK24 -to SW[0]
+set_location_assignment PIN_DD24 -to SW[1]
+set_location_assignment PIN_DD27 -to SW[2]
+set_location_assignment PIN_DF27 -to SW[3]
+set_location_assignment PIN_DF35 -to LEDR[0]
+set_location_assignment PIN_DJ32 -to LEDR[1]
+set_location_assignment PIN_DN22 -to LEDR[2]
+set_location_assignment PIN_DP23 -to LEDR[3]
+set_location_assignment PIN_DN25 -to LEDR[4]
+set_location_assignment PIN_DP25 -to LEDR[5]
+set_location_assignment PIN_DJ27 -to LEDR[6]
+set_location_assignment PIN_DP30 -to LEDR[7]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to KEY[*]
+set_instance_assignment -name IO_STANDARD "1.1-V" -to SW[*]
+set_instance_assignment -name IO_STANDARD "1.1-V" -to LEDR[*]
+
+# TRDB-D5M on GPIO1 (comment = D5M header pin and GPIO1 bit)
+# pin 1 = GPIO1_D[0]
+set_location_assignment PIN_BV14 -to D5M_PIXCLK
+# pin 2 = GPIO1_D[1]
+set_location_assignment PIN_CG26 -to D5M_D[11]
+# pin 4 = GPIO1_D[3]
+set_location_assignment PIN_CD23 -to D5M_D[10]
+# pin 5 = GPIO1_D[4]
+set_location_assignment PIN_CG23 -to D5M_D[9]
+# pin 6 = GPIO1_D[5]
+set_location_assignment PIN_CE14 -to D5M_D[8]
+# pin 7 = GPIO1_D[6]
+set_location_assignment PIN_CA23 -to D5M_D[7]
+# pin 8 = GPIO1_D[7]
+set_location_assignment PIN_CH16 -to D5M_D[6]
+# pin 9 = GPIO1_D[8]
+set_location_assignment PIN_CV16 -to D5M_D[5]
+# pin 10 = GPIO1_D[9]
+set_location_assignment PIN_CH14 -to D5M_D[4]
+# pin 13 = GPIO1_D[10]
+set_location_assignment PIN_CR6  -to D5M_D[3]
+# pin 14 = GPIO1_D[11]
+set_location_assignment PIN_CH11 -to D5M_D[2]
+# pin 15 = GPIO1_D[12]
+set_location_assignment PIN_CV6  -to D5M_D[1]
+# pin 16 = GPIO1_D[13]
+set_location_assignment PIN_CR14 -to D5M_D[0]
+# pin 19 = GPIO1_D[16]
+set_location_assignment PIN_CV19 -to D5M_XCLKIN
+# pin 20 = GPIO1_D[17]
+set_location_assignment PIN_CV11 -to D5M_RESET_N
+# pin 22 = GPIO1_D[19]
+set_location_assignment PIN_DJ3  -to D5M_TRIGGER
+# pin 23 = GPIO1_D[20]
+set_location_assignment PIN_DF3  -to D5M_STROBE
+# pin 24 = GPIO1_D[21]
+set_location_assignment PIN_DN2  -to D5M_LVAL
+# pin 25 = GPIO1_D[22]
+set_location_assignment PIN_CV4  -to D5M_FVAL
+# pin 26 = GPIO1_D[23]
+set_location_assignment PIN_DD3  -to D5M_SDATA
+# pin 27 = GPIO1_D[24]
+set_location_assignment PIN_CE11 -to D5M_SCLK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to D5M_*
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to D5M_SDATA

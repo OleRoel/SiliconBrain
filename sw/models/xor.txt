@@ -1,0 +1,14 @@
+# Hand-crafted 2-2-1 MLP that computes XOR(x0, x1) for x in {0,1}.
+#   h0 = relu(x0 + x1)
+#   h1 = relu(x0 + x1 - 1)
+#   y  = h0 - 2*h1
+#
+# Format: layer <n_in> <n_out> <none|relu>
+#         then one line per neuron: <w_0> .. <w_{n_in-1}> <bias>
+
+layer 2 2 relu
+1.0  1.0   0.0
+1.0  1.0  -1.0
+
+layer 2 1 none
+1.0 -2.0   0.0

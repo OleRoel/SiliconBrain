@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
+# SiliconBrain: live camera classification (cam_0 -> nn_core, HDMI panel) after boot.
+# Installed by quartus/autostart.sh (make autostart); camfeed.sh and nncore live in
+# /home/terasic/nncore (make deploy keeps nncore up to date).
+[Unit]
+Description=SiliconBrain live camera classification (nncore cam start)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=CAM_THRESHOLD=64 CAM_SCALE=on
+WorkingDirectory=/home/terasic/nncore
+ExecStart=/home/terasic/nncore/camfeed.sh
+
+[Install]
+WantedBy=multi-user.target

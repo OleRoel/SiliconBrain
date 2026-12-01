@@ -1,0 +1,69 @@
+{
+  "DESIGN_NAME": "sb_asic_top",
+  "VERILOG_FILES": [
+    "dir::rtl/sb_asic_top.v",
+    "dir::rtl/sb_spi_avmm.v",
+    "dir::../../build/asic/nn_core_w4r8m.v",
+    "dir::rtl/sb_in_bank_sram.v",
+    "dir::rtl/sb_rom_areg.v"
+  ],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 25,
+  "FP_SIZING": "absolute",
+  "DIE_AREA": [
+    0,
+    0,
+    2800,
+    2800
+  ],
+  "PL_TARGET_DENSITY_PCT": 15,
+  "MACROS": {
+    "sky130_sram_2kbyte_1rw1r_32x512_8": {
+      "gds": [
+        "pdk_dir::libs.ref/sky130_sram_macros/gds/sky130_sram_2kbyte_1rw1r_32x512_8.gds"
+      ],
+      "lef": [
+        "pdk_dir::libs.ref/sky130_sram_macros/lef/sky130_sram_2kbyte_1rw1r_32x512_8.lef"
+      ],
+      "vh": [
+        "pdk_dir::libs.ref/sky130_sram_macros/verilog/sky130_sram_2kbyte_1rw1r_32x512_8.v"
+      ],
+      "lib": {
+        "*": [
+          "pdk_dir::libs.ref/sky130_sram_macros/lib/sky130_sram_2kbyte_1rw1r_32x512_8_TT_1p8V_25C.lib"
+        ]
+      },
+      "instances": {
+        "u_core.NNCore_topEntity_inBank_avs_readdata.nn_in_bank_result_4.sram": {
+          "location": [
+            660,
+            81.6
+          ],
+          "orientation": "N"
+        },
+        "u_core.NNCore_topEntity_inBank_avs_readdata.nn_in_bank_result_10.sram": {
+          "location": [
+            1457.1,
+            81.6
+          ],
+          "orientation": "FN"
+        }
+      }
+    }
+  },
+  "PDN_MACRO_CONNECTIONS": [
+    ".*sram.* VPWR VGND vccd1 vssd1"
+  ],
+  "GRT_ANTENNA_REPAIR_DIODE_ONLY": true,
+  "EXTRA_EXCLUDED_CELLS": [
+    "sky130_fd_sc_hd__clkdlybuf4s*"
+  ],
+  "PRIMARY_GDSII_STREAMOUT_TOOL": "klayout",
+  "ERROR_ON_MAGIC_DRC": false,
+  "ERROR_ON_KLAYOUT_DRC": false,
+  "ERROR_ON_ILLEGAL_OVERLAPS": false,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
+  "PNR_SDC_FILE": "dir::sb_asic_top.sdc",
+  "SIGNOFF_SDC_FILE": "dir::sb_asic_top.sdc",
+  "RUN_POST_GRT_DESIGN_REPAIR": true
+}
