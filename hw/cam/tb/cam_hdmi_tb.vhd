@@ -15,7 +15,9 @@
 --     pixel is compared with a model of the screen: camera image from the
 --     2x2 quad sums with the frame's levels (dimmed outside the window),
 --     window border, network input at 3x, digit, labels, score bars (golden
---     outputs), once with FEED on and once with FEED off + RAW preview
+--     outputs), the info box (NN_CYCLES = the cycles of golden.txt,
+--     FRAME_TIME = the FVAL period measured here, their ratio), once
+--     with FEED on and once with FEED off + RAW preview
 --   * the scores and the result word in the camera block's IMAGE words
 -- The first captured frame is written to PPM (hw/cam/sim/hdmi_frame.ppm).
 -- Run: hw/cam/sim/run_sim.sh
@@ -57,6 +59,8 @@ architecture sim of cam_hdmi_tb is
     constant R_HDMI_I2C: natural := 16#040#;
     constant R_VFRAMES : natural := 16#044#;
     constant R_HDMI_INFO : natural := 16#048#;
+    constant R_FRAME_TIME : natural := 16#01C#;
+    constant R_NN_CYCLES  : natural := 16#064#;
     constant R_IMAGE   : natural := 16#400#;
 
     type img_t is array (0 to 783) of natural range 0 to 255;
@@ -114,6 +118,9 @@ architecture sim of cam_hdmi_tb is
     signal e_m           : integer := 64;
     signal e_arg         : integer := 0;
     signal e_scores      : int10_t := (others => 0);
+    signal e_cyc         : integer := 0;                 -- info box: nn_core cycles
+    signal e_per         : integer := 0;                 -- info box: camera frame period
+    signal t_per         : integer := 0;                 -- clk cycles between the last two FVAL rises
 
     -- timing monitor
     signal mon_on        : boolean := false;
@@ -305,17 +312,51 @@ begin
         end if;
     end process;
 
+    -- ---- Camera frame period, measured here: FVAL rising to rising, in clk cycles
+    period : process
+        variable t0 : time := 0 ns;
+    begin
+        wait until rising_edge(fval);
+        if t0 > 0 ns then
+            t_per <= (now - t0) / CLK_PERIOD;
+        end if;
+        t0 := now;
+    end process;
+
     -- ---- Frame capture and screen model ----------------------------------------
     capture : process
         file     fp      : text;
         variable l       : line;
         variable errs    : natural;
         variable exp, got : std_logic_vector(23 downto 0);
+        variable e_vals  : values_t;
+
+        function digits(v : integer) return digits_t is
+            variable d : digits_t;
+            variable r : integer := v;
+        begin
+            for i in 0 to 9 loop
+                d(i) := r mod 10;
+                r := r / 10;
+            end loop;
+            return d;
+        end function;
+
+        function text(v : value_t) return string is
+            constant CH : string(1 to 30) := "0123456789-? ,/umsABDEFIKLMNRZ";
+            variable t : string(1 to INFO_VCH);
+        begin
+            for i in 0 to INFO_VCH - 1 loop
+                t(i + 1) := CH(v(i) + 1);
+            end loop;
+            return t;
+        end function;
 
         impure function expected(x, y : natural) return std_logic_vector is
             variable inwin, netbox, bars : boolean;
             variable q, g, cx, cy, by, k, rr, p, len : integer;
             variable top : boolean;   -- winning score row
+            variable iy, irow, irr, ich, icol : integer;
         begin
             if x >= PANEL_X then
                 netbox := x >= NET_X and x < NET_X + NET_SIZE and y >= NET_Y and y < NET_Y + NET_SIZE;
@@ -359,6 +400,29 @@ begin
                     return C_PANEL;
                 end if;
             end if;
+            if x < INFO_W and y >= INFO_Y and y < INFO_Y + INFO_H then
+                iy   := y - INFO_Y;
+                irow := iy / INFO_PITCH;
+                irr  := iy mod INFO_PITCH;
+                if irow < 3 and x >= INFO_TX then
+                    if irr >= INFO_LDY and irr < INFO_LDY + 7 then
+                        ich  := (x - INFO_TX) / 6;
+                        icol := (x - INFO_TX) mod 6;
+                        if icol < 5 and ich < INFO_LCH and
+                           glyph_bit(INFO_LABELS(irow)(ich), irr - INFO_LDY, icol) = '1' then
+                            return C_LABEL;
+                        end if;
+                    elsif irr >= INFO_VDY and irr < INFO_VDY + 14 then
+                        ich  := (x - INFO_TX) / 12;
+                        icol := (x - INFO_TX) mod 12;
+                        if icol < 10 and ich < INFO_VCH and
+                           glyph_bit(e_vals(irow)(ich), (irr - INFO_VDY) / 2, icol / 2) = '1' then
+                            return C_TEXT;
+                        end if;
+                    end if;
+                end if;
+                return C_PANEL;
+            end if;
             inwin := x >= X0 and x < X0 + WIN and y >= Y0 and y < Y0 + WIN;
             if x + 2 >= X0 and x < X0 + WIN + 2 and y + 2 >= Y0 and y < Y0 + WIN + 2 and not inwin then
                 if e_feed then return C_ON; else return C_OFF; end if;
@@ -375,6 +439,16 @@ begin
         loop
             wait on cap_req;
             errs := 0;
+            e_vals(0) := fmt_time(digits(e_cyc), e_cyc = 0, 2, G_MU);
+            e_vals(1) := fmt_time(digits(e_per), e_per = 0, 5, G_SM);
+            if e_cyc = 0 or e_per = 0 then
+                e_vals(2) := fmt_count(digits(0), true);
+            else
+                e_vals(2) := fmt_count(digits(e_per / e_cyc), false);
+            end if;
+            report "info box: """ & text(e_vals(0)) & """ """ & text(e_vals(1)) & """ """
+                & text(e_vals(2)) & """ (cycles " & integer'image(e_cyc) & ", period "
+                & integer'image(e_per) & ")" severity note;
             if cap_ppm then
                 file_open(fp, PPM, write_mode);
                 write(l, string'("P3")); writeline(fp, l);
@@ -437,6 +511,7 @@ begin
         variable ok     : boolean;
         variable q, pmin, pmax, hi, lo, r : integer;
         variable v0, v1 : integer;
+        variable g_cycles : integer := 0;
 
         procedure expect(cond : boolean; msg : string) is
         begin
@@ -517,7 +592,11 @@ begin
         begin
             while not endfile(f) loop
                 readline(f, l);
-                if l'length > 3 and l(l'left to l'left + 2) = "in " then
+                if l'length > 7 and l(l'left to l'left + 6) = "cycles " then
+                    read(l, s6);
+                    read(l, x);
+                    g_cycles := x;
+                elsif l'length > 3 and l(l'left to l'left + 2) = "in " then
                     exit when n_vec = 32;
                     n_vec := n_vec + 1;
                     read(l, s3);
@@ -622,6 +701,28 @@ begin
         cam_rd(R_IMAGE + 4 * 201, d);
         expect(d(31) = '1' and to_integer(unsigned(d(15 downto 0))) = g_am(kk),
                "result word 201 = 0x" & to_hstring(d));
+
+        -- A second frame (the same image): the info box gets a frame period
+        gen_req <= not gen_req;
+        wait on gen_ack;
+        for t in 1 to 2000 loop
+            cam_rd(R_SEQ, d);
+            exit when unsigned(d) = 2;
+            wait for 1 us;
+        end loop;
+        expect(unsigned(d) = 2, "second frame not classified: SEQ = " & integer'image(to_integer(unsigned(d))));
+        expect(g_cycles > 0, "no cycles line in " & GOLDEN);
+        cam_rd(R_NN_CYCLES, d);
+        expect(to_integer(unsigned(d)) = g_cycles, "NN_CYCLES = " & integer'image(to_integer(unsigned(d)))
+               & ", golden.txt: " & integer'image(g_cycles));
+        e_cyc <= to_integer(unsigned(d));
+        -- FRAME_TIME counts frame ends in clk, the FVAL rises here: equal up to the
+        -- synchroniser jitter of a few cycles
+        cam_rd(R_FRAME_TIME, d);
+        expect(t_per > 0 and abs (to_integer(unsigned(d)) - t_per) <= 4,
+               "FRAME_TIME = " & integer'image(to_integer(unsigned(d))) & ", FVAL period "
+               & integer'image(t_per) & " clk cycles");
+        e_per <= to_integer(unsigned(d));
 
         -- Screen model: levels of that frame (as cam_nn_feeder, in buffer units)
         pmin := 255;

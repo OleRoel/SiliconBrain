@@ -55,8 +55,8 @@
 --        q = floor((u / 252.45 + 0.01) * 2^FRAC + 0.5)   (as 'nncore mnist')
 --      and write two inputs per INPUT_PACKED word into the FILL buffer
 --   3. wait until nn_core is idle, read DONE_COUNT, START, wait until the run
---      is done, read its ten outputs (OUTPUT(buf, 0..9)), its ARGMAX and
---      DONE_COUNT again ('conflict' if it did not advance by exactly one:
+--      is done, read its ten outputs (OUTPUT(buf, 0..9)), its ARGMAX, its
+--      CYCLES (nn_cycles, for the HDMI info box) and DONE_COUNT again ('conflict' if it did not advance by exactly one:
 --      someone else used the core)
 --   2e. several digits (multi = '1', needs scale): while pass 1 runs, each
 --      column x keeps whether it has ink and its first and last ink row.
@@ -153,6 +153,7 @@ entity cam_nn_feeder is
         digits            : out std_logic_vector(31 downto 0);  -- committed word 203 (2e)
         nn_buf            : out std_logic;
         nn_count          : out unsigned(31 downto 0);
+        nn_cycles         : out unsigned(31 downto 0);  -- CYCLES of the committed frame's last run
         img_addr          : in  unsigned(7 downto 0);
         img_data          : out std_logic_vector(31 downto 0);
         -- image copy write port (bank & word) and the committed bank, for the HDMI preview
@@ -176,6 +177,7 @@ architecture rtl of cam_nn_feeder is
     constant A_FORMAT  : natural := 16#0018#;
     constant A_ARGMAX0 : natural := 16#0020#;
     constant A_COUNT   : natural := 16#0028#;
+    constant A_CYCLES  : natural := 16#001C#;
     constant A_OUTPUT  : natural := 16#2000#;   -- + 0x800 * buffer + 4 * output
     constant A_PACKED  : natural := 16#3000#;
     constant N_SCORES  : natural := 10;
@@ -251,7 +253,7 @@ architecture rtl of cam_nn_feeder is
         end if;
         return 0;
     end function;
-    type op_t is (OP_NIN, OP_FMT, OP_PIX, OP_IDLE, OP_CNT0, OP_START, OP_POLL, OP_OUT, OP_ARG, OP_CNT1);
+    type op_t is (OP_NIN, OP_FMT, OP_PIX, OP_IDLE, OP_CNT0, OP_START, OP_POLL, OP_OUT, OP_ARG, OP_CYC, OP_CNT1);
 
     signal state     : state_t := F_IDLE;
     signal op        : op_t := OP_NIN;
@@ -366,6 +368,8 @@ architecture rtl of cam_nn_feeder is
     signal uns_r      : std_logic := '0';                -- committed
     signal buf_r      : std_logic := '0';
     signal cnt_r      : unsigned(31 downto 0) := (others => '0');
+    signal cyc_l      : unsigned(31 downto 0) := (others => '0');
+    signal cyc_r      : unsigned(31 downto 0) := (others => '0');
     signal mismatch_r : std_logic := '0';
     signal conflict_r : std_logic := '0';
 
@@ -442,6 +446,7 @@ begin
                 cal_pend   <= '0';
                 buf_r      <= '0';
                 cnt_r      <= (others => '0');
+                cyc_r      <= (others => '0');
                 mismatch_r <= '0';
                 front      <= '0';
             else
@@ -552,6 +557,10 @@ begin
                                     end if;
                                 when OP_ARG =>
                                     arg_l <= unsigned(avm_readdata(15 downto 0));
+                                    op    <= OP_CYC;
+                                    rd_cmd(A_CYCLES);
+                                when OP_CYC =>
+                                    cyc_l <= unsigned(avm_readdata);
                                     op    <= OP_CNT1;
                                     rd_cmd(A_COUNT);
                                 when OP_CNT1 =>
@@ -1062,6 +1071,7 @@ begin
                         uns_r   <= b2u(resize(sc_m1, 17) - resize(sc_m2, 17) < resize(signed('0' & min_margin), 18));
                         buf_r <= run_buf;
                         cnt_r <= cnt_l;
+                        cyc_r <= cyc_l;
                         front <= not front;
                         if cnt_l /= c0 + 1 then
                             conflict_r <= '1';
@@ -1153,6 +1163,7 @@ begin
     digits            <= digits_r;
     nn_buf            <= buf_r;
     nn_count          <= cnt_r;
+    nn_cycles         <= cyc_r;
     img_data          <= img_q;
     res_we            <= img_we;
     res_wa            <= img_wa;

@@ -2,7 +2,8 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 -- HDMI preview, video side: 640x480 @ 60 Hz with the live camera image, the
 -- network window, the 28x28 network input, the result digit and the ten
--- scores (layout and colours: hdmi_layout_pkg.vhd).
+-- scores, and the info box with nn_core's inference time, the camera frame
+-- period and their ratio (layout and colours: hdmi_layout_pkg.vhd).
 --
 -- clk domain (100 MHz):
 --   * levels: for every frame from d5m_gray28 (frm_ready) the same stretch as
@@ -22,10 +23,14 @@
 --   * a copy of the feeder's image/result RAM (res_we/res_wa/res_wd, two
 --     banks of 256 words: 0..195 pixels, 196..200 scores, 201 result)
 --   * every 2^PUBLISH_LOG2 cycles the display state (base, M, FEED, result
---     bank) goes to the video side: hold registers + toggle
+--     bank, nn_cycles, frame period) goes to the video side: hold registers
+--     + toggle
 -- vclk domain (25.2 MHz): the display state is taken over at the start of
 -- vertical blanking, the scores and the result of the shown bank are read in
--- the first blanking line, then each pixel takes six cycles:
+-- the first blanking line; in the fourth the info values are computed (a
+-- 30-step division p / c, then three 30-step binary-to-decimal conversions,
+-- ~130 cycles) and formatted (fmt_time, fmt_count); then each pixel takes six
+-- cycles:
 --   A geometry + RAM addresses  B font, bars  C RAM data  D multiply
 --   E clamp  F composition -> registered outputs.
 --
@@ -75,6 +80,8 @@ entity hdmi_preview is
         res_wa    : in  unsigned(8 downto 0);
         res_wd    : in  std_logic_vector(31 downto 0);
         res_front : in  std_logic;
+        nn_cycles : in  unsigned(31 downto 0);   -- CYCLES of the feeder's last inference
+        frame_time : in unsigned(31 downto 0);   -- clk cycles between the last two camera frames
         vframes   : out unsigned(31 downto 0);   -- clk domain: video frames sent
 
         vclk      : in  std_logic;
@@ -136,6 +143,10 @@ architecture rtl of hdmi_preview is
     signal pub_tgl   : std_logic := '0';
     signal vf_s      : std_logic_vector(2 downto 0) := (others => '0');
     signal vf_cnt    : unsigned(31 downto 0) := (others => '0');
+    subtype info_v_t is unsigned(29 downto 0);              -- info values, saturated
+    constant INFO_SAT : info_v_t := (others => '1');
+    signal hold_cyc  : info_v_t := (others => '0');
+    signal hold_per  : info_v_t := (others => '0');
 
     -- vclk domain
     type pix_t is record
@@ -150,6 +161,12 @@ architecture rtl of hdmi_preview is
         g              : natural range 0 to GLYPH_QUEST;   -- glyph of this pixel's digit box
         k              : natural range 0 to 9;
         lbox, bbox     : std_logic;
+        ibox, itxt     : std_logic;                       -- info box, a glyph cell in it
+        ilbl           : std_logic;                       -- the cell is a label (else a value)
+        ig             : glyph_t;
+        igx            : natural range 0 to 4;
+        igy            : natural range 0 to 6;
+        ibit           : std_logic;
         lgx            : natural range 0 to 4;
         lgy            : natural range 0 to 6;
         bx             : natural range 0 to BAR_LEN - 1;
@@ -158,7 +175,8 @@ architecture rtl of hdmi_preview is
         npix           : std_logic_vector(7 downto 0);
     end record;
     constant PIX_0 : pix_t := ('0', '1', '1', '0', '0', '0', '0', '0', '0', 0, '0', 0, 0, 0, 0,
-                               '0', '0', 0, 0, 0, '0', '0', '0', '0', (others => '0'));
+                               '0', '0', '0', '0', '0', 0, 0, 0, '0',
+                               0, 0, 0, '0', '0', '0', '0', (others => '0'));
     -- several digits (feeder word 203): up to 4 small glyphs (scale 3, pitch 20) in the panel
     constant MD_X     : natural := 553;
     constant MD_Y     : natural := DIG_Y + 17;
@@ -198,6 +216,19 @@ architecture rtl of hdmi_preview is
     signal res_q     : std_logic_vector(31 downto 0) := (others => '0');
     signal fb_addr_r : unsigned(16 downto 0) := (others => '0');
     signal s1, s2, s3, s4, s5 : pix_t := PIX_0;
+    -- info box (vclk): published values, the computation and the formatted rows
+    signal p_cyc, p_per, a_cyc, a_per : info_v_t := (others => '0');
+    type info_st_t is (IS_IDLE, IS_DIV, IS_BCD, IS_FMT);
+    signal i_st      : info_st_t := IS_IDLE;
+    signal i_step    : natural range 0 to 29 := 0;
+    signal i_rem     : unsigned(30 downto 0) := (others => '0');
+    signal i_quot    : info_v_t := (others => '0');
+    signal i_which   : natural range 0 to 2 := 0;          -- BCD of: 0 cycles, 1 period, 2 ratio
+    signal i_src     : info_v_t := (others => '0');
+    type bcd_t is array (0 to 9) of unsigned(3 downto 0);
+    signal i_bcd     : bcd_t := (others => (others => '0'));
+    signal d_cyc, d_per, d_n : digits_t := (others => 0);
+    signal info_val  : values_t := (others => (others => G_SPACE));
     signal d3        : signed(14 downto 0) := (others => '0');
     signal prod4     : signed(35 downto 0) := (others => '0');
     signal g5        : unsigned(7 downto 0) := (others => '0');
@@ -205,6 +236,12 @@ architecture rtl of hdmi_preview is
     signal de_r      : std_logic := '0';
     signal hs_r      : std_logic := '1';
     signal vs_r      : std_logic := '1';
+
+    function bcd_digit(v : unsigned(3 downto 0)) return natural is
+    begin
+        if v > 9 then return 9; end if;   -- never: a BCD digit
+        return to_integer(v);
+    end function;
 
     function b(c : boolean) return std_logic is
     begin
@@ -310,6 +347,19 @@ begin
                 pub_tgl   <= not pub_tgl;
             end if;
 
+            if pub_cnt = 0 then                        -- info values, saturated to 30 bits
+                if nn_cycles > INFO_SAT then
+                    hold_cyc <= INFO_SAT;
+                else
+                    hold_cyc <= resize(nn_cycles, 30);
+                end if;
+                if frame_time > INFO_SAT then
+                    hold_per <= INFO_SAT;
+                else
+                    hold_per <= resize(frame_time, 30);
+                end if;
+            end if;
+
             vf_s <= vf_s(1 downto 0) & vf_tgl;
             if rst = '1' then
                 vf_cnt <= (others => '0');
@@ -365,6 +415,13 @@ begin
         variable rr     : natural range 0 to BAR_PITCH - 1;
         variable t      : signed(35 downto 0);
         variable g      : unsigned(7 downto 0);
+        variable iy     : natural range 0 to INFO_H - 1;
+        variable irow   : natural range 0 to 3;
+        variable irr    : natural range 0 to INFO_PITCH - 1;
+        variable ix     : natural range 0 to INFO_W;
+        variable ich    : natural range 0 to 15;
+        variable icol   : natural range 0 to 11;
+        variable bcd    : bcd_t;
     begin
         if rising_edge(vclk) then
             vrst_s <= vrst_s(1 downto 0) & rst;
@@ -377,6 +434,8 @@ begin
                 p_feed <= hold_feed;
                 p_flat <= hold_flat;
                 p_bank <= hold_bank;
+                p_cyc  <= hold_cyc;
+                p_per  <= hold_per;
             end if;
 
             -- Timing
@@ -398,6 +457,8 @@ begin
                 a_feed <= p_feed;
                 a_flat <= p_flat;
                 a_bank <= p_bank;
+                a_cyc  <= p_cyc;
+                a_per  <= p_per;
                 vf_tgl <= not vf_tgl;
             end if;
             if vcnt = V_ACTIVE + 1 then                -- read words 196..201 and 203 of the bank
@@ -454,6 +515,80 @@ begin
                         m_g(k) <= GLYPH_DASH;
                     end if;
                 end loop;
+            end if;
+
+            -- Info values, in the fourth blanking line: n = a_per / a_cyc, then
+            -- the decimal digits of a_cyc, a_per and n, then the value rows
+            case i_st is
+                when IS_IDLE =>
+                    if vcnt = V_ACTIVE + 3 and hcnt = 0 then
+                        i_rem  <= (others => '0');
+                        i_quot <= (others => '0');
+                        i_step <= 29;
+                        i_st   <= IS_DIV;
+                    end if;
+                when IS_DIV =>                          -- one quotient bit per cycle
+                    if a_cyc /= 0 then
+                        if (i_rem(29 downto 0) & a_per(i_step)) >= ('0' & a_cyc) then
+                            i_rem  <= (i_rem(29 downto 0) & a_per(i_step)) - ('0' & a_cyc);
+                            i_quot(i_step) <= '1';
+                        else
+                            i_rem  <= i_rem(29 downto 0) & a_per(i_step);
+                        end if;
+                    end if;
+                    if i_step = 0 then
+                        i_which <= 0;
+                        i_src   <= a_cyc;
+                        i_bcd   <= (others => (others => '0'));
+                        i_step  <= 29;
+                        i_st    <= IS_BCD;
+                    else
+                        i_step <= i_step - 1;
+                    end if;
+                when IS_BCD =>                          -- double dabble, one bit per cycle
+                    for k in 0 to 9 loop               -- add 3 to digits >= 5, then shift
+                        if i_bcd(k) >= 5 then
+                            bcd(k) := i_bcd(k) + 3;
+                        else
+                            bcd(k) := i_bcd(k);
+                        end if;
+                    end loop;
+                    for k in 9 downto 1 loop
+                        i_bcd(k) <= bcd(k)(2 downto 0) & bcd(k - 1)(3);
+                    end loop;
+                    i_bcd(0) <= bcd(0)(2 downto 0) & i_src(29);
+                    i_src <= i_src(28 downto 0) & '0';
+                    if i_step = 0 then
+                        i_st <= IS_FMT;                 -- the digits are complete next cycle
+                    else
+                        i_step <= i_step - 1;
+                    end if;
+                when IS_FMT =>
+                    for k in 0 to 9 loop
+                        case i_which is
+                            when 0      => d_cyc(k) <= bcd_digit(i_bcd(k));
+                            when 1      => d_per(k) <= bcd_digit(i_bcd(k));
+                            when others => d_n(k)   <= bcd_digit(i_bcd(k));
+                        end case;
+                    end loop;
+                    i_bcd  <= (others => (others => '0'));
+                    i_step <= 29;
+                    if i_which = 0 then
+                        i_which <= 1;
+                        i_src   <= a_per;
+                        i_st    <= IS_BCD;
+                    elsif i_which = 1 then
+                        i_which <= 2;
+                        i_src   <= i_quot;
+                        i_st    <= IS_BCD;
+                    else
+                        i_st <= IS_IDLE;
+                    end if;
+            end case;
+            if vcnt = V_ACTIVE + 4 and hcnt = 0 then  -- all three conversions are done
+                info_val(0) <= fmt_time(d_cyc, a_cyc = 0, 2, G_MU);
+                info_val(1) <= fmt_time(d_per, a_per = 0, 5, G_SM);
+                info_val(2) <= fmt_count(d_n, a_cyc = 0 or a_per = 0);
             end if;
 
             -- A: geometry of pixel (hcnt, vcnt), RAM addresses
@@ -560,10 +695,48 @@ begin
                 s1.bx   <= 0;
             end if;
 
+            -- info box: label row (1x, pitch 6) or value row (2x, pitch 12)
+            s1.ibox <= '0';
+            s1.itxt <= '0';
+            s1.ilbl <= '0';
+            s1.ig   <= G_SPACE;
+            s1.igx  <= 0;
+            s1.igy  <= 0;
+            if x < INFO_W and y >= INFO_Y and y < INFO_Y + INFO_H then
+                s1.ibox <= '1';
+                iy  := y - INFO_Y;
+                irow := iy / INFO_PITCH;
+                irr  := iy mod INFO_PITCH;
+                if x >= INFO_TX and irow < 3 then
+                    ix := x - INFO_TX;
+                    if irr >= INFO_LDY and irr < INFO_LDY + 7 then
+                        ich := (ix * 43) / 256;        -- = ix / 6 for 0..95
+                        icol := ix - 6 * ich;
+                        if icol < 5 and ich < INFO_LCH then
+                            s1.itxt <= '1';
+                            s1.ilbl <= '1';
+                            s1.ig   <= INFO_LABELS(irow)(ich);
+                            s1.igx  <= icol;
+                            s1.igy  <= irr - INFO_LDY;
+                        end if;
+                    elsif irr >= INFO_VDY and irr < INFO_VDY + 14 then
+                        ich := (ix * 43) / 512;        -- = ix / 12 for 0..95
+                        icol := ix - 12 * ich;
+                        if icol < 10 and ich < INFO_VCH then
+                            s1.itxt <= '1';
+                            s1.ig   <= info_val(irow)(ich);
+                            s1.igx  <= icol / 2;
+                            s1.igy  <= (irr - INFO_VDY) / 2;
+                        end if;
+                    end if;
+                end if;
+            end if;
+
             -- B: font and bars (RAM reads in flight)
             s2      <= s1;
             s2.dbit <= glyph_bit(s1.g, s1.gy, s1.gx);
             s2.lbit <= glyph_bit(s1.k, s1.lgy, s1.lgx);
+            s2.ibit <= glyph_bit(s1.ig, s1.igy, s1.igx) and s1.itxt;
             s2.bar  <= b(s1.bx < blen(s1.k));
             s2.winner <= b(s1.k = win_k);
 
@@ -640,6 +813,14 @@ begin
                     else
                         rgb_r <= C_BAR;
                     end if;
+                else
+                    rgb_r <= C_PANEL;
+                end if;
+            elsif s5.ibox = '1' then
+                if s5.ibit = '1' and s5.ilbl = '1' then
+                    rgb_r <= C_LABEL;
+                elsif s5.ibit = '1' then
+                    rgb_r <= C_TEXT;
                 else
                     rgb_r <= C_PANEL;
                 end if;

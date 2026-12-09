@@ -97,6 +97,9 @@
 --   0x060 DIGITS     RO  several digits (MULTI) of the last frame: [31] MULTI, [30:28] count
 --                        (0..4), [27:24] unsure per digit, [15:0] digits, the leftmost in
 --                        [3:0]; RESULT and the image copy are the leftmost digit's
+--   0x064 NN_CYCLES  RO  nn_core's CYCLES of the last camera inference (read by the feeder
+--                        after each run); the HDMI info box shows it in us, FRAME_TIME in
+--                        ms and FRAME_TIME / NN_CYCLES
 --   0x400 IMAGE[w]   RO  w = 0..195: pixels 4w..4w+3 in bytes 0..3, row-major 28x28,
 --                        0 = paper .. 255 = ink (what the network got, after scaling
 --                        and centring; before the Q8.8 normalisation)
@@ -229,6 +232,7 @@ architecture rtl of cam_nn is
     signal f_argmax    : unsigned(15 downto 0);
     signal f_buf       : std_logic;
     signal f_count     : unsigned(31 downto 0);
+    signal f_cycles    : unsigned(31 downto 0);
     signal img_addr    : unsigned(7 downto 0);
     signal img_data    : std_logic_vector(31 downto 0);
     signal res_we      : std_logic;
@@ -403,6 +407,7 @@ begin
             avm_waitrequest => avm_waitrequest, avm_readdatavalid => avm_readdatavalid,
             busy => f_busy, mismatch => f_mismatch, conflict => f_conflict,
             seq => f_seq, argmax => f_argmax, no_digit => f_nodigit, unsure => f_unsure, digits => f_digits, nn_buf => f_buf, nn_count => f_count,
+            nn_cycles => f_cycles,
             img_addr => img_addr, img_data => img_data,
             res_we => res_we, res_wa => res_wa, res_wd => res_wd, res_front => res_front
         );
@@ -427,7 +432,7 @@ begin
             raw => raw, feed => feed, flat => flat, g_we => gw_we, g_wa => gw_a, g_wd => gw_d,
             lev_ready => lev_ready, lev_min => lev_min, lev_max => lev_max,
             res_we => res_we, res_wa => res_wa, res_wd => res_wd, res_front => res_front,
-            vframes => vframes,
+            nn_cycles => f_cycles, frame_time => frame_time, vframes => vframes,
             vclk => vclk, fb_addr => fb_addr, fb_data => fb_data,
             rgb => hdmi_d, de => hdmi_de, hs => hdmi_hs, vs => hdmi_vs
         );
@@ -597,6 +602,7 @@ begin
                     when 21 => rd_reg(9 downto 0) <= std_logic_vector(g_idx);
                     when 23 => rd_reg(15 downto 0) <= std_logic_vector(min_margin);
                     when 24 => rd_reg <= f_digits;
+                    when 25 => rd_reg <= std_logic_vector(f_cycles);
                     when 22 => rd_reg(15 downto 0) <= std_logic_vector(g_rdata);
                                if avs_read = '1' and avs_address(8) = '0' then
                                    g_idx <= g_idx + 1;

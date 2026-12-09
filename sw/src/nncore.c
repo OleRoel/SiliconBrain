@@ -796,6 +796,12 @@ static void cam_status(nn_hal *h, uint64_t base)
            CAM_MIN_DIGIT_SIDE(md), CAM_MIN_DIGIT_CONTRAST(md) * 16);
     printf("margin   : %.2f (best score less ahead of the second is \"unsure\", HDMI \"?\")\n",
            (nn_hal_read32(h, CAM_REG_MIN_MARGIN) & 0xFFFFu) / 256.0);
+    uint32_t nc = nn_hal_read32(h, CAM_REG_NN_CYCLES);
+    if (nc && ft)
+        printf("timing   : inference %.2f us (%u cycles), camera frame %.1f ms: %u inferences per frame"
+               " (HDMI info box)\n", nc / 100.0, nc, ft / 1e5, ft / nc);
+    else
+        printf("timing   : no camera inference yet (HDMI info box shows \"-\")\n");
     char last[48];
     if (res & CAM_RESULT_NO_DIGIT) snprintf(last, sizeof last, "no digit (argmax %u)", res & 0xFFFFu);
     else if (res & CAM_RESULT_UNSURE) snprintf(last, sizeof last, "unsure (argmax %u)", res & 0xFFFFu);

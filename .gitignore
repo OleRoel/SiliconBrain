@@ -11,6 +11,10 @@ hw/cam/sim/*.log
 hw/cam/sim/*.wlf
 hw/cam/sim/*.ppm
 hw/cam/sim/*.cf
+hw/cam/sim/cam_test_tb
+hw/cam/sim/cam_nn_tb
+hw/cam/sim/cam_hdmi_tb
+hw/cam/sim/*.o
 hw/sim/transcript
 hw/sim/*.wlf
 hw/sim/*.cf

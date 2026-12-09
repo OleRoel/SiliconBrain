@@ -51,6 +51,7 @@
 #define CAM_RESULT_UNSURE  (1u << 18) /* RESULT: best score less than MIN_MARGIN ahead of the second */
 #define CAM_RESULT2_UNSURE (1u << 17)
 #define CAM_REG_DIGITS     0x060u /* RO  several digits (MULTI): [31] multi, [30:28] count, [27:24] unsure, [15:0] digits (leftmost in [3:0]) */
+#define CAM_REG_NN_CYCLES  0x064u /* RO  nn_core CYCLES of the last camera inference (HDMI info box) */
 #define CAM_DIGITS_MULTI   (1u << 31)
 #define CAM_DIGITS_COUNT(w) (((w) >> 28) & 7u)
 #define CAM_DIGITS_UNSURE(w, k) (((w) >> (24 + (k))) & 1u)

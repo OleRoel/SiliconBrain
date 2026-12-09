@@ -33,6 +33,7 @@ typedef struct {
     uint32_t ctrl, black, white, min_range, threshold, min_digit, seq, result, nn_count, frames, good;
     uint16_t gain[784];       /* flat-field gains, Q3.13 */
     uint32_t flat_idx, cal_pend, min_margin, digits;
+    uint32_t nn_cycles;       /* CYCLES of the last camera inference */
     int vignette;             /* $NNCORE_CAM_VIGNETTE: darken the corners like a lens */
     double bright;            /* $NNCORE_CAM_BRIGHT: scene brightness factor; levels follow the exposure */
     uint32_t sum_min, sum_max, i2c, status, tx_i2c, tx_setups;
@@ -174,6 +175,7 @@ static uint32_t cam_classify(cam_model *m, struct nn_hal *c, uint32_t *v, uint32
         nn_hal_write32(c, NNC_INPUT_PACKED(k), q[2 * k] | q[2 * k + 1] << 16);
     uint32_t c0 = nn_hal_read32(c, NNC_REG_COUNT);
     nn_hal_write32(c, NNC_REG_CTRL, NNC_CTRL_START);
+    m->nn_cycles = nn_hal_read32(c, NNC_REG_CYCLES);
     uint32_t buf = (nn_hal_read32(c, NNC_REG_STATUS) & NNC_STATUS_BUF) ? 1 : 0;
     /* unsure (feeder 3a): best score less than MIN_MARGIN ahead of the second (ties: margin 0) */
     int32_t m1 = 0, m2 = -32768;
@@ -375,6 +377,7 @@ static uint32_t cam_read(cam_model *m, uint32_t off)
     case CAM_REG_MIN_DIGIT:  return m->min_digit;
     case CAM_REG_MIN_MARGIN: return m->min_margin;
     case CAM_REG_DIGITS:     return m->digits;
+    case CAM_REG_NN_CYCLES:  return m->nn_cycles;
     case CAM_REG_SEQ:        return m->seq;
     case CAM_REG_RESULT:     return m->result;
     case CAM_REG_NN_COUNT:   return m->nn_count;

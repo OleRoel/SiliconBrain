@@ -377,6 +377,12 @@ window, which the network never sees.
 - **Overlay**: window border (green while FEED is on), network input at 3× (white ink on black,
   as in MNIST), result digit (5 × 7 font at 8×), ten score rows with labels and bars (4 px per
   1.0, the winner in green). Layout, colours and font: `hdmi_layout_pkg.vhd`.
+- **Info box** (bottom left): INFERENZ (nn_core cycles of the last camera inference, as µs),
+  KAMERABILD (FRAME_TIME, as ms) and INFERENZEN/BILD (how many inferences of that length fit into
+  one camera frame), all measured in hardware. The feeder reads nn_core's `CYCLES` after each
+  inference (`NN_CYCLES`, `0x064`); the video side divides and converts to decimal at vertical
+  blanking (a 30-step divider and double dabble), so no software is involved. Before the first
+  inference it shows "---".
 - **Video timing**: 800 × 525 at 25.2 MHz from a new I/O PLL `hdmi_pll` (`CLOCK0_50`, the same
   bank as `HDMI_TX_CLK`, as in Terasic's `HDMI_TX` demo). Its second output, shifted by 180°,
   drives `HDMI_TX_CLK`, so the ADV7513 samples each pixel in the middle (19.8 ns from either
@@ -433,6 +439,7 @@ On the board:
 | 0x040 | HDMI_I2C | W / R | ADV7513 register access. W: [31] read, [15:8] register, [7:0] value; R: [7:0] value read, [16] NACK, [31] busy |
 | 0x044 | VIDEO_FRAMES | RO | video frames sent (60 per second) |
 | 0x048 | HDMI_INFO | RO | [7:0] setups run, [15:8] ADV7513 `0x42` (bit 6 HPD, bit 5 monitor sense), [23:16] `0x41` (bit 6 powered down), [31:24] `0x3E` (bits 7:2 detected VIC); polled every 250 ms |
+| 0x064 | NN_CYCLES | RO | nn_core `CYCLES` of the last camera inference (100 MHz cycles), shown in the HDMI info box |
 | 0x400 + 4w | IMAGE[w] | RO | w = 0…195: pixels 4w…4w+3 in bytes 0…3, row-major 28×28, 0 = paper … 255 = ink; w = 196…200: scores, output 2k in bits 15…0 and 2k+1 in bits 31…16 (Q8.8, signed); w = 201: [31] valid, [29:25] dy, [24:20] dx (signed CENTER shift), [16] nn_core buffer, [15:0] argmax |
 
 `make cam-sim` (`hw/cam/sim/run_sim.sh`, Questa FSE or GHDL) runs `cam_test_tb` (I²C config,
