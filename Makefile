@@ -13,7 +13,8 @@
 #   make vhdl                  Clash -> build/vhdl/NNCore.topEntity/*.vhdl
 #   make sim                   cycle-accurate Clash simulation vs. golden vectors
 #
-# CORE=stream (default CORE=engine): nn_core from fixfold (FIXFOLD, default ../fixfold)
+# CORE=stream (default CORE=engine): nn_core from fixfold (from Hackage through nn/, or a checkout
+# at FIXFOLD)
 # instead of NN.Engine: the network of ONNX (default nn/cnn/network.onnx, the camera-trained CNN; the
 # engine cannot run a CNN) as a streaming pipeline behind the same register
 # map, generated into nn/generated-stream/ (STREAM_ARGS, e.g. "--in-beat 4 --simd 4,1"), with
@@ -31,6 +32,10 @@
 #   make flash                 write the image to QSPI flash (persistent)
 #   make deploy                copy nncore + golden vectors, run selftest on the board
 #                              (BOARD=user@host, default terasic@192.168.1.100)
+#   make race                  nnrace: the network as fixfold C on the ARM cores against nn_core
+#                              (C from ONNX into build/c-stream; sw/build/nnrace)
+#   make race-run              copy nnrace to the board, measure per core and the FPGA
+#                              (RACE_ARGS, e.g. "-n 1000"; RACE_ARGS=--live for the race view)
 #   make autostart             start live camera classification at every boot of the board
 #                              (systemd nncore-camfeed.service; quartus/autostart.sh --off removes it)
 #   make flatfield-get         copy the board's flat-field calibration to quartus/board/flatfield.txt
@@ -73,7 +78,10 @@ endif
 ONNX_OUT   ?= build/onnx
 ONNX_ARGS  ?= --frac 8
 
-FIXFOLD  ?= ../fixfold
+# fixfold: by default from Hackage, the versions nn/silicon-brain.cabal allows (exe clash builds the
+# generator as a build tool and has the blocks, fixfold-blocks, as a dependency). FIXFOLD=DIR
+# (e.g. ../fixfold in local.mk): a checkout of fixfold instead, its generator and clash/src.
+FIXFOLD  ?=
 STREAM_DIR  := nn/generated-stream
 # Folds of the adopted CNN: 9 / 8 / 1 inputs per cycle in conv 1 / conv 2 / dense (210 MACs,
 # 1,220 cycles = 12.2 us instead of 107 us with simd 1); other networks get fixfold's defaults
@@ -105,8 +113,18 @@ CLASH     = cd nn && cabal exec -v0 -- "$$(cabal list-bin -v0 exe:clash)"
 CLASH_EXTS = BinaryLiterals ConstraintKinds DataKinds DeriveAnyClass DeriveGeneric \
              DeriveLift FlexibleContexts KindSignatures NoStarIsType ScopedTypeVariables \
              TemplateHaskell TupleSections TypeApplications TypeFamilies TypeOperators
+# The blocks' source for the VHDL build and the simulation: FIXFOLD's clash/src, or the
+# fixfold-blocks version of nn/'s plan, fetched into BLOCKS_DIR (nn/tests/fixfold.sh)
+BLOCKS_DIR  := build/fixfold-blocks
+ifneq ($(FIXFOLD),)
 STREAM_SRC  = $(abspath $(FIXFOLD))/clash/src
+BLOCKS_DEPS = $(wildcard $(STREAM_SRC)/Blocks/*.hs)
+else
+STREAM_SRC  = $(abspath $(BLOCKS_DIR))/src
+BLOCKS_DEPS = $(BLOCKS_DIR)/.version
+endif
 
+.PHONY: race race-run
 .PHONY: all train generate onnx onnx-test vhdl stream fixfold-check FORCE asic-verilog asic-sim asic-core asic asic-gls asic-view asic-render asic-render3d sim check-core bitstream timing sw program flash autostart flatfield-get deploy test clean \
         cam-sim check-cam cam-bitstream cam-program cam-cards cam-hitrate cam-ipad-server cam-ipad-demo cam-record
 
@@ -133,10 +151,9 @@ $(STREAM_DIR)/.args: FORCE
 	@echo '$(ONNX) $(STREAM_ARGS)' | cmp -s - $@ || echo '$(ONNX) $(STREAM_ARGS)' > $@
 
 $(STREAM_DIR)/NNCore.hs: $(STREAM_DIR)/.args $(ONNX) nn/generated/golden.txt
-	@test -d $(FIXFOLD)/clash/src || { echo "fixfold not found at $(FIXFOLD) (set FIXFOLD)" >&2; exit 1; }
-	cd $(FIXFOLD) && cabal run -v0 fixfold -- generate $(abspath $(ONNX)) --out $(abspath $(STREAM_DIR)) \
+	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh generate $(abspath $(ONNX)) --out $(abspath $(STREAM_DIR)) \
 	  --top nncore --qnet --golden $(abspath nn/generated/golden.txt) $(STREAM_ARGS)
-	git -C $(FIXFOLD) describe --always --dirty > $(STREAM_DIR)/fixfold.version 2>/dev/null || true
+	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh --describe > $(STREAM_DIR)/fixfold.version
 
 stream:
 	rm -f $(STREAM_DIR)/.args
@@ -148,7 +165,11 @@ fixfold-check:
 	FIXFOLD=$(FIXFOLD) ONNX=$(ONNX) STREAM_ARGS="$(STREAM_ARGS)" \
 	  ADOPTED_HASH=$(ADOPTED_HASH) ADOPTED_CYCLES=$(ADOPTED_CYCLES) nn/tests/fixfold_check.sh
 
-$(STREAM_VHDL)/nn_core.vhdl: $(STREAM_DIR)/NNCore.hs $(wildcard $(STREAM_SRC)/Blocks/*.hs)
+$(BLOCKS_DIR)/.version: nn/silicon-brain.cabal nn/cabal.project
+	FIXFOLD= nn/tests/fixfold.sh --get-blocks $(BLOCKS_DIR)
+	@touch $@
+
+$(STREAM_VHDL)/nn_core.vhdl: $(STREAM_DIR)/NNCore.hs $(BLOCKS_DEPS)
 	cd nn && cabal build -v0 exe:clash
 	rm -rf $(STREAM_VHDL)
 	$(CLASH) --vhdl -package array -i$(STREAM_SRC) -igenerated-stream generated-stream/NNCore.hs -fclash-hdldir ../build/vhdl-stream
@@ -303,9 +324,9 @@ asic-render3d:
 	  $(RENDER3D_SAMPLES) $(RENDER3D_ZSCALE) $(RENDER3D_TOP)
 
 ifeq ($(CORE),stream)
-# ClashSim (unchanged) against the stream core; ghc directly, since NNCore.hs and the
-# fixfold blocks are not part of the cabal package
-sim: $(STREAM_DIR)/NNCore.hs
+# ClashSim (unchanged) against the stream core; ghc directly, since NNCore.hs is not part of
+# the cabal package (the blocks: from source, STREAM_SRC)
+sim: $(STREAM_DIR)/NNCore.hs $(BLOCKS_DEPS)
 	mkdir -p build/sim-stream
 	cd nn && cabal exec -v0 -- ghc -O1 $(addprefix -X,$(CLASH_EXTS)) -package array \
 	  -itests -iclash -igenerated-stream -i$(STREAM_SRC) -outputdir ../build/sim-stream/obj \
@@ -345,6 +366,22 @@ flatfield-get:
 
 deploy: sw
 	GOLDEN=$(abspath $(GOLDEN)) QNET=$(abspath $(QNET)) ./quartus/deploy.sh $(BOARD)
+
+# fixfold's C target of the same ONNX as the core: the ARM side of nnrace
+RACE_C_DIR := build/c-stream
+$(RACE_C_DIR)/net.c: $(STREAM_DIR)/.args $(ONNX)
+	@mkdir -p $(RACE_C_DIR)
+	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh c $(abspath $(ONNX)) --out $(abspath $(RACE_C_DIR))
+
+race: $(RACE_C_DIR)/net.c
+	$(MAKE) -C sw race NET_C_DIR=$(abspath $(RACE_C_DIR))
+
+# nncore's deploy copies mnist_test.csv there; the camera feed owns nn_core, so it is stopped
+# (make deploy, or a reboot with make autostart, turns it on again)
+RACE_ARGS ?=
+race-run: race
+	scp sw/build/nnrace $(BOARD):/home/terasic/nncore/
+	ssh -t $(BOARD) "cd /home/terasic/nncore && { sudo ./nncore cam stop >/dev/null 2>&1 || true; } && sudo ./nnrace mnist_test.csv $(RACE_ARGS)"
 
 test:
 	$(MAKE) -C sw test

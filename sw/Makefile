@@ -7,6 +7,8 @@
 #   make            cross-compile both for the DE25 HPS (aarch64, /dev/mem backend)
 #   make mock       native builds with software models of the FPGA (no board needed)
 #   make test       build the mocks and run the self tests
+#   make race      nnrace (FPGA against ARM) with fixfold's C target from NET_C_DIR (default
+#                  ../build/c-stream, made by the top-level `make race`), board and mock build
 #   make clean
 #
 # Override the cross compiler if needed, e.g.:
@@ -22,7 +24,12 @@ HDRS       := $(wildcard include/*.h)
 
 BUILD := build
 
-.PHONY: all target mock test clean
+NET_C_DIR ?= ../build/c-stream
+# the C network for both core types of the DE25-Nano's HPS
+RACE_CFLAGS := -O3 -std=c11 -Wall -Wextra -Iinclude -I$(NET_C_DIR)
+RACE_SRC    := src/nnrace.c $(NET_C_DIR)/net.c
+
+.PHONY: all target mock test clean race
 
 all: target
 
@@ -42,6 +49,14 @@ $(BUILD)/nncore: src/nncore.c src/hal_devmem.c $(HDRS) | $(BUILD)
 
 $(BUILD)/nncore-mock: src/nncore.c src/hal_mock_core.c $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) -g -o $@ src/nncore.c src/hal_mock_core.c $(LDLIBS)
+
+race: $(BUILD)/nnrace $(BUILD)/nnrace-mock
+
+$(BUILD)/nnrace: $(RACE_SRC) $(NET_C_DIR)/net.h src/hal_devmem.c $(HDRS) | $(BUILD)
+	$(CROSS_COMPILE)gcc $(RACE_CFLAGS) -mcpu=cortex-a76.cortex-a55 -static -pthread -o $@ $(RACE_SRC) src/hal_devmem.c -lm
+
+$(BUILD)/nnrace-mock: $(RACE_SRC) $(NET_C_DIR)/net.h src/hal_mock_core.c $(HDRS) | $(BUILD)
+	$(CC) $(RACE_CFLAGS) -O2 -g -pthread -o $@ $(RACE_SRC) src/hal_mock_core.c -lm
 
 test: mock
 	./tests/run_tests.sh $(BUILD)/nnfpga-mock

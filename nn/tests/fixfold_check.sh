@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: 2026 Ole Roel
 # SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
-# Checks the fixfold this project uses (FIXFOLD, default ../fixfold) against this
-# project's own references, for the stream core (CORE=stream). Run from the repository root
-# (`make fixfold-check`); writes only to build/fixfold-check.
+# Checks the fixfold this project uses (nn/tests/fixfold.sh: from Hackage, or a checkout at
+# FIXFOLD) against this project's own references, for the stream core (CORE=stream). Run from
+# the repository root (`make fixfold-check`); writes only to build/fixfold-check.
 #
 # fixfold's formats (arithmetic, network hash, golden files, the nn_core register map) are
 # specified in its docs/formats.md; this script checks that the version in use still meets them
@@ -17,7 +17,8 @@
 #  4. If nn/generated-stream exists (the core built for the board): ROM files, golden.txt and
 #     network.qnet are identical but for comment lines, so the version in use builds the same core.
 set -eu
-FIXFOLD=${FIXFOLD:-../fixfold}
+FIXFOLD=${FIXFOLD-}
+export FIXFOLD
 ONNX=${ONNX:-nn/cnn/network.onnx}
 STREAM_ARGS=${STREAM_ARGS-}
 ADOPTED_HASH=${ADOPTED_HASH-}
@@ -25,16 +26,15 @@ ADOPTED_CYCLES=${ADOPTED_CYCLES-}
 OUT=build/fixfold-check
 fail=0
 
-test -d "$FIXFOLD/clash/src" || { echo "fixfold not found at $FIXFOLD (set FIXFOLD)" >&2; exit 1; }
-echo "fixfold $(git -C "$FIXFOLD" describe --always --dirty 2>/dev/null || echo '(no git)') at $FIXFOLD"
+echo "fixfold $(nn/tests/fixfold.sh --describe)${FIXFOLD:+ at $FIXFOLD}"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 echo "== 1. generate $ONNX $STREAM_ARGS"
 # shellcheck disable=SC2086  # STREAM_ARGS is a list of arguments
-(cd "$FIXFOLD" && cabal run -v0 fixfold -- generate "$(realpath "$OLDPWD/$ONNX")" \
-    --out "$(realpath "$OLDPWD/$OUT")" --top nncore --qnet \
-    --golden "$(realpath "$OLDPWD/nn/generated/golden.txt")" $STREAM_ARGS) > "$OUT/generate.log" 2>&1 \
+nn/tests/fixfold.sh generate "$(realpath "$ONNX")" \
+    --out "$(realpath "$OUT")" --top nncore --qnet \
+    --golden "$(realpath nn/generated/golden.txt)" $STREAM_ARGS > "$OUT/generate.log" 2>&1 \
   || { tail -20 "$OUT/generate.log"; echo "FAIL: fixfold generate"; exit 1; }
 grep -E '^Q[0-9]' "$OUT/generate.log" | sed 's/^/  /'
 

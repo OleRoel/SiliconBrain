@@ -74,6 +74,11 @@ executable clash
     , ghc-typelits-knownnat
     , ghc-typelits-natnormalise
     , template-haskell
+    -- fixfold's blocks: this pins the version whose source the VHDL build and `make sim`
+    -- compile (Makefile, nn/tests/fixfold.sh --get-blocks)
+    , fixfold-blocks >= 0.1.1 && < 0.2
+  -- fixfold's generator (CORE=stream, unless FIXFOLD names a checkout): `cabal exec -- fixfold`
+  build-tool-depends: fixfold:fixfold >= 0.1.1 && < 0.2
 
 -- ---------------------------------------------------------------------------
 -- Cycle-accurate simulation of the generated Clash design against the
