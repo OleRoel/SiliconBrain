@@ -17,6 +17,10 @@
  *                             image: o x c x k x k weights (ONNX order), o biases. qnet 4
  *                             has a seventh field p (0 <= p < k): p rows / columns of zeros
  *                             on every side; output o x (h+2p-k+1) x (w+2p-k+1)
+ *   conv <c> <h> <w> <o> <k> <act> <p> <g>
+ *                             qnet 5: g groups (g divides c and o; g = c is depthwise):
+ *                             o x (c/g) x k x k weights, output o sums over the input
+ *                             channels (o / (o/g)) * c/g .. + c/g - 1
  *   pool <c> <h> <w> <k>      k x k max pooling, stride k, floor: c x (h/k) x (w/k)
  *   table <act> <n>           the table of a table activation (sigmoid, tanh), n = 1024 values:
  *                             v clamped to [-8, 8), entry (v + 8) in steps of 1/64 (qnet_table_index)
@@ -24,11 +28,12 @@
  * nn-train writes dense layers only (qnet 1); fixfold writes CNNs (qnet 2,
  * Gen.Qnet), networks with sigmoid / tanh (qnet 3, with their tables) and
  * networks with a padded convolution (qnet 4: every conv line has p; tables as
- * in 3). The qnet line must come before the first conv line (fixfold
- * writes it first). Values between operators are flat vectors; images are
- * stored channel-major (c, y, x), as ONNX's Flatten reads them, so a dense
- * layer after an image takes the ONNX weight order unchanged, and a colour
- * input is all of channel 0, then channel 1, ...
+ * in 3) and with a grouped convolution (qnet 5: every conv line has p and g).
+ * The qnet line must come before the first conv line (fixfold writes it first).
+ * Values between operators are flat vectors; images are stored channel-major
+ * (c, y, x), as ONNX's Flatten reads them, so a dense layer after an image
+ * takes the ONNX weight order unchanged, and a colour input is all of
+ * channel 0, then channel 1, ...
  */
 #ifndef QNET_H
 #define QNET_H
@@ -43,7 +48,7 @@
 #define QNET_MAX_OPS 16
 #define QNET_MAX_VALUES 65536 /* largest value between two operators */
 #define QNET_TABLE_SIZE 1024  /* entries of a sigmoid / tanh table */
-#define QNET_MAX_VERSION 4
+#define QNET_MAX_VERSION 5
 
 enum qnet_kind { QNET_DENSE, QNET_CONV, QNET_POOL };
 
@@ -53,6 +58,7 @@ typedef struct {
     int act;          /* enum nnc_act (dense, conv) */
     int c, h, w, o, k; /* image in, output channels, kernel (conv, pool) */
     int p;            /* zero padding on every side (conv, qnet 4) */
+    int g;            /* groups (conv, qnet 5; else 1) */
     int32_t *wt, *b;  /* dense: n_out x n_in; conv: o x c x k x k (dense, conv) */
 } qnet_op;
 
@@ -139,8 +145,10 @@ static inline int qnet_load(qnet *q, const char *path)
             ok = fscanf(f, "%d %d %d %d %d", &L->c, &L->h, &L->w, &L->o, &L->k) == 5 && L->c > 0 && L->o > 0
                  && L->h > 0 && L->w > 0 && L->k >= 1 && qnet_read_act(f, path, &L->act)
                  && (q->version < 4 || (fscanf(f, "%d", &L->p) == 1 && L->p >= 0 && L->p < L->k))
+                 && (L->g = 1, q->version < 5 || (fscanf(f, "%d", &L->g) == 1 && L->g >= 1
+                                                   && L->c % L->g == 0 && L->o % L->g == 0))
                  && L->k <= L->h + 2 * L->p && L->k <= L->w + 2 * L->p
-                 && qnet_read_ints(f, &L->wt, (long)L->o * L->c * L->k * L->k) && qnet_read_ints(f, &L->b, L->o);
+                 && qnet_read_ints(f, &L->wt, (long)L->o * (L->c / L->g) * L->k * L->k) && qnet_read_ints(f, &L->b, L->o);
             L->n_in = L->c * L->h * L->w;
             L->n_out = L->o * (L->h + 2 * L->p - L->k + 1) * (L->w + 2 * L->p - L->k + 1);
         } else if (!strcmp(key, "pool")) {
@@ -202,19 +210,21 @@ static inline void qnet_forward(const qnet *q, const int32_t *in, int32_t *out)
             }
         } else if (L->kind == QNET_CONV) {
             int ho = L->h + 2 * L->p - L->k + 1, wo = L->w + 2 * L->p - L->k + 1;
+            int cg = L->c / L->g, og = L->o / L->g;
             for (int o = 0; o < L->o; o++)
                 for (int yy = 0; yy < ho; yy++)
                     for (int xx = 0; xx < wo; xx++) {
                         int64_t acc = (int64_t)L->b[o] * (1LL << q->frac);
-                        for (int c = 0; c < L->c; c++)
+                        const int32_t *xg = x + (long)(o / og) * cg * L->h * L->w; /* the group's channels */
+                        for (int c = 0; c < cg; c++)
                             for (int i = 0; i < L->k; i++) {
                                 int iy = yy + i - L->p; /* row of the unpadded image */
                                 if (iy < 0 || iy >= L->h) continue; /* zero padding */
                                 for (int j = 0; j < L->k; j++) {
                                     int ix = xx + j - L->p;
                                     if (ix < 0 || ix >= L->w) continue;
-                                    acc += (int64_t)x[(c * L->h + iy) * L->w + ix]
-                                           * L->wt[((o * L->c + c) * L->k + i) * L->k + j];
+                                    acc += (int64_t)xg[(c * L->h + iy) * L->w + ix]
+                                           * L->wt[((o * cg + c) * L->k + i) * L->k + j];
                                 }
                             }
                         y[(o * ho + yy) * wo + xx] = qnet_finish(q, L->act, acc);
