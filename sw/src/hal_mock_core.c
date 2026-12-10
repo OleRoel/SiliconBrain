@@ -34,6 +34,8 @@ typedef struct {
     uint16_t gain[784];       /* flat-field gains, Q3.13 */
     uint32_t flat_idx, cal_pend, min_margin, digits;
     uint32_t nn_cycles;       /* CYCLES of the last camera inference */
+    uint32_t grab, held, fb_addr; /* GRAB: preview buffer frozen on the next frame */
+    uint16_t *fb;             /* preview buffer, CAM_FB_W x CAM_FB_H quads (allocated by the first grab) */
     int vignette;             /* $NNCORE_CAM_VIGNETTE: darken the corners like a lens */
     double bright;            /* $NNCORE_CAM_BRIGHT: scene brightness factor; levels follow the exposure */
     uint32_t sum_min, sum_max, i2c, status, tx_i2c, tx_setups;
@@ -220,6 +222,19 @@ static void cam_frame(cam_model *m)
         if (s[i] < lo) lo = s[i];
         if (s[i] > hi) hi = s[i];
     }
+    if (m->grab && !m->held) { /* preview buffer: quad (4 samples) / 16 in the window, paper-grey outside */
+        if (!m->fb) m->fb = malloc(CAM_FB_W * CAM_FB_H * sizeof *m->fb);
+        if (m->fb) {
+            for (unsigned y = 0; y < CAM_FB_H; y++)
+                for (unsigned x = 0; x < CAM_FB_W; x++) {
+                    unsigned v = 1000, cx = 2 * x, cy = 2 * y;
+                    if (cx >= 96 && cx < 96 + 448 && cy >= 16 && cy < 16 + 448)
+                        v = s[((cy - 16) / 16) * 28 + (cx - 96) / 16] / CAM_BLOCK_SAMPLES / 4;
+                    m->fb[y * CAM_FB_W + x] = (uint16_t)v;
+                }
+            m->held = 1;
+        }
+    }
     m->frames++;
     m->good++;
     m->sum_min = lo;
@@ -378,6 +393,16 @@ static uint32_t cam_read(cam_model *m, uint32_t off)
     case CAM_REG_MIN_MARGIN: return m->min_margin;
     case CAM_REG_DIGITS:     return m->digits;
     case CAM_REG_NN_CYCLES:  return m->nn_cycles;
+    case CAM_REG_GRAB:       return m->grab | (m->grab && m->held ? CAM_GRAB_FROZEN : 0u);
+    case CAM_REG_FB_ADDR:    return m->fb_addr;
+    case CAM_REG_FB_DATA: {
+        uint32_t w = CAM_FB_READY;
+        for (unsigned k = 0; k < 3; k++) {
+            unsigned a = m->fb_addr + k;
+            if (m->fb && a < CAM_FB_W * CAM_FB_H) w |= (uint32_t)(m->fb[a] & 0x3FFu) << (10 * k);
+        }
+        return w;
+    }
     case CAM_REG_SEQ:        return m->seq;
     case CAM_REG_RESULT:     return m->result;
     case CAM_REG_NN_COUNT:   return m->nn_count;
@@ -421,6 +446,11 @@ static void cam_write(cam_model *m, uint32_t off, uint32_t v)
     case CAM_REG_MIN_DIGIT: m->min_digit = v & 0xFF1Fu; break;
     case CAM_REG_FLAT_INDEX: m->flat_idx = v & 0x3FFu; break;
     case CAM_REG_MIN_MARGIN: m->min_margin = v & 0xFFFFu; break;
+    case CAM_REG_GRAB:
+        m->grab = v & CAM_GRAB_FREEZE;
+        if (!m->grab) m->held = 0;
+        break;
+    case CAM_REG_FB_ADDR:   m->fb_addr = v & 0x1FFFFu; break;
     case CAM_REG_FLAT_GAIN:
         if (m->flat_idx < 784 && !m->cal_pend) m->gain[m->flat_idx] = (uint16_t)v;
         m->flat_idx = (m->flat_idx + 1) & 0x3FFu;
@@ -453,6 +483,7 @@ void nn_hal_close(nn_hal *h)
     if (h->cam) {
         if (h->cam->csv) fclose(h->cam->csv);
         free(h->cam->line);
+        free(h->cam->fb);
         free(h->cam);
     }
     if (h == mock_core) mock_core = NULL;

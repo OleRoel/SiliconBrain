@@ -52,6 +52,14 @@
 #define CAM_RESULT2_UNSURE (1u << 17)
 #define CAM_REG_DIGITS     0x060u /* RO  several digits (MULTI): [31] multi, [30:28] count, [27:24] unsure, [15:0] digits (leftmost in [3:0]) */
 #define CAM_REG_NN_CYCLES  0x064u /* RO  nn_core CYCLES of the last camera inference (HDMI info box) */
+#define CAM_REG_GRAB       0x068u /* RW  [0] FREEZE: keep the next complete frame in the preview buffer, [1] FROZEN (RO) */
+#define CAM_REG_FB_ADDR    0x06Cu /* RW  [16:0] word y*320 + x: a write starts reading words FB_ADDR .. FB_ADDR + 2 */
+#define CAM_REG_FB_DATA    0x070u /* RO  [31] READY, word FB_ADDR in [9:0], + 1 in [19:10], + 2 in [29:20] */
+#define CAM_GRAB_FREEZE    (1u << 0)
+#define CAM_GRAB_FROZEN    (1u << 1)
+#define CAM_FB_READY       (1u << 31)
+#define CAM_FB_W           320u   /* preview buffer: 2x2 Bayer quads of the 640x480 frame, */
+#define CAM_FB_H           240u   /* each (R + G + G + B) / 16, 10 bit */
 #define CAM_DIGITS_MULTI   (1u << 31)
 #define CAM_DIGITS_COUNT(w) (((w) >> 28) & 7u)
 #define CAM_DIGITS_UNSURE(w, k) (((w) >> (24 + (k))) & 1u)

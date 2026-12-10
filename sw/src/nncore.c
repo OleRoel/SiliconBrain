@@ -1065,6 +1065,60 @@ static uint32_t cam_level(const char *s)
     return (uint32_t)(v * CAM_BLOCK_SAMPLES + 0.5);
 }
 
+/* Whole camera frame from the HDMI preview buffer (cam_nn GRAB): 320x240 quads of the
+ * 640x480 frame, (R + G + G + B) / 16 in 10 bit, as a 16-bit PGM (maxval 1023). The buffer
+ * keeps the next complete frame (the HDMI preview shows it meanwhile) and is let go afterwards. */
+static int cam_grab(nn_hal *h, const char *path)
+{
+    static uint16_t fb[CAM_FB_W * CAM_FB_H];
+    const unsigned n = CAM_FB_W * CAM_FB_H;
+    uint32_t g;
+    int t;
+
+    nn_hal_write32(h, CAM_REG_GRAB, 0);       /* a frame held from before is let go */
+    nn_hal_barrier(h);
+    sleep_us(1000);
+    nn_hal_write32(h, CAM_REG_GRAB, CAM_GRAB_FREEZE);
+    nn_hal_barrier(h);
+    double t0 = now_us();
+    for (t = 0; t < 1000 && !((g = nn_hal_read32(h, CAM_REG_GRAB)) & CAM_GRAB_FROZEN); t++) sleep_us(1000);
+    if (!(g & CAM_GRAB_FROZEN)) {
+        nn_hal_write32(h, CAM_REG_GRAB, 0);
+        fprintf(stderr, "error: no complete camera frame within 1 s (GRAB = 0x%08x; camera running?)\n", g);
+        return 1;
+    }
+    double t1 = now_us();
+    for (unsigned a = 0; a < n; a += 3) {
+        uint32_t w = 0;
+        nn_hal_write32(h, CAM_REG_FB_ADDR, a);
+        for (t = 0; t < 1000 && !((w = nn_hal_read32(h, CAM_REG_FB_DATA)) & CAM_FB_READY); t++) {}
+        if (!(w & CAM_FB_READY)) {
+            nn_hal_write32(h, CAM_REG_GRAB, 0);
+            fprintf(stderr, "error: preview buffer word %u not READY (FB_DATA = 0x%08x)\n", a, w);
+            return 1;
+        }
+        for (unsigned k = 0; k < 3 && a + k < n; k++) fb[a + k] = (uint16_t)((w >> (10 * k)) & 0x3FFu);
+    }
+    double t2 = now_us();
+    nn_hal_write32(h, CAM_REG_GRAB, 0);
+
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return 2; }
+    fprintf(f, "P5\n%u %u\n1023\n", CAM_FB_W, CAM_FB_H);
+    unsigned lo = 1023, hi = 0;
+    for (unsigned i = 0; i < n; i++) {
+        fputc(fb[i] >> 8, f);
+        fputc(fb[i] & 0xFF, f);
+        if (fb[i] < lo) lo = fb[i];
+        if (fb[i] > hi) hi = fb[i];
+    }
+    if (fclose(f)) { perror(path); return 2; }
+    printf("grab: %ux%u frame (2x2 quads of 640x480, 10 bit) to %s, values %u .. %u;"
+           " frame after %.0f ms, read in %.0f ms\n", CAM_FB_W, CAM_FB_H, path, lo, hi,
+           (t1 - t0) / 1e3, (t2 - t1) / 1e3);
+    return 0;
+}
+
 static int cmd_cam(core_t *c, uint64_t cam_base, int argc, char **argv)
 {
     const char *sub = argc > 0 ? argv[0] : "status";
@@ -1343,6 +1397,9 @@ static int cmd_cam(core_t *c, uint64_t cam_base, int argc, char **argv)
         long v = ret ? -1 : cam_i2c(h, 1, reg, 0);
         if (v >= 0) printf("sensor reg 0x%02x = 0x%04lx (%ld)\n", reg & 0xFFu, v, v);
         else ret = 1;
+    } else if (!strcmp(sub, "grab")) {
+        if (argc != 2) { fprintf(stderr, "usage: nncore cam grab FILE.pgm\n"); ret = 2; }
+        else ret = cam_grab(h, argv[1]);
     } else if (!strcmp(sub, "reinit")) {
         nn_hal_write32(h, CAM_REG_CTRL, nn_hal_read32(h, CAM_REG_CTRL) | CAM_CTRL_REINIT);
         nn_hal_barrier(h);
@@ -1372,6 +1429,7 @@ static int cmd_cam(core_t *c, uint64_t cam_base, int argc, char **argv)
             "       nncore cam hdmi [status | reg <addr> [value] | reinit]   ADV7513 transmitter\n"
             "       nncore cam exposure [rows]          sensor shutter width (default 480)\n"
             "       nncore cam levels [auto [min] | <black> <white>]   stretch levels, 12-bit units\n"
+            "       nncore cam grab FILE.pgm            whole frame, 320x240 (2x2 quads), 10 bit, as PGM\n"
             "       nncore cam reg <addr> [value]       read / write a sensor register (I2C)\n"
             "       nncore cam reinit                   sensor reset + configuration\n");
         ret = 2;

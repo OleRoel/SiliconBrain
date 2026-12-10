@@ -100,6 +100,14 @@
 --   0x064 NN_CYCLES  RO  nn_core's CYCLES of the last camera inference (read by the feeder
 --                        after each run); the HDMI info box shows it in us, FRAME_TIME in
 --                        ms and FRAME_TIME / NN_CYCLES
+--   0x068 GRAB       RW  [0] FREEZE: 1 = keep the next complete camera frame in the HDMI
+--                        preview buffer (320x240 words, each the 2x2 Bayer quad
+--                        (R + G + G + B) / 16, 10 bit; the preview shows it until FREEZE
+--                        is 0 again), [1] FROZEN (RO): that frame is complete
+--   0x06C FB_ADDR    RW  [16:0] word y * 320 + x: write starts reading words FB_ADDR ..
+--                        FB_ADDR + 2 of the preview buffer (beyond 76,799: 0)
+--   0x070 FB_DATA    RO  [31] READY: the words of the last FB_ADDR write are here, word
+--                        FB_ADDR in [9:0], + 1 in [19:10], + 2 in [29:20]
 --   0x400 IMAGE[w]   RO  w = 0..195: pixels 4w..4w+3 in bytes 0..3, row-major 28x28,
 --                        0 = paper .. 255 = ink (what the network got, after scaling
 --                        and centring; before the Q8.8 normalisation)
@@ -243,6 +251,14 @@ architecture rtl of cam_nn is
     -- HDMI preview
     signal fb_addr     : unsigned(16 downto 0);
     signal fb_data     : unsigned(9 downto 0);
+    signal grab        : std_logic := '0';
+    signal grab_held   : std_logic;
+    signal hb_addr     : unsigned(16 downto 0) := (others => '0');
+    signal hb_req      : std_logic := '0';
+    signal hb_ack      : std_logic;
+    signal hb_ack_d    : std_logic := '0';
+    signal hb_pend     : std_logic := '0';
+    signal hb_data     : std_logic_vector(29 downto 0);
     signal vframes     : unsigned(31 downto 0);
     signal tx_scl      : std_logic;
     signal tx_sda_oe   : std_logic;
@@ -418,7 +434,9 @@ begin
         generic map(PIXELS => GEOM_PIXELS, LINES => GEOM_LINES)
         port map(
             pixclk => d5m_pixclk, fval => d5m_fval, lval => d5m_lval, data => d5m_d,
-            rd_clk => vclk, rd_addr => fb_addr, rd_data => fb_data
+            rd_clk => vclk, rd_addr => fb_addr, rd_data => fb_data,
+            host_clk => clk, freeze => grab, frozen => grab_held,
+            h_addr => hb_addr, h_req => hb_req, h_ack => hb_ack, h_data => hb_data
         );
 
     video : entity work.hdmi_preview
@@ -473,6 +491,10 @@ begin
             if tx_ready = '1' then
                 tx_pend <= '0';
             end if;
+            hb_ack_d <= hb_ack;
+            if hb_ack /= hb_ack_d then
+                hb_pend <= '0';
+            end if;
 
             if reset = '1' then
                 feed      <= '0';
@@ -494,6 +516,7 @@ begin
                 i2c_pend  <= '0';
                 tx_pend   <= '0';
                 rd_img    <= '0';
+                grab      <= '0';
             else
                 if avs_write = '1' and avs_address(8) = '0' then
                     case to_integer(unsigned(avs_address(7 downto 0))) is
@@ -538,6 +561,12 @@ begin
                                    g_wd  <= unsigned(avs_writedata(15 downto 0));
                                    g_idx <= g_idx + 1;
                         when 23 => min_margin <= unsigned(avs_writedata(15 downto 0));
+                        when 26 => grab <= avs_writedata(0);
+                        when 27 => if hb_pend = '0' then   -- ignored while a read is under way
+                                       hb_addr <= unsigned(avs_writedata(16 downto 0));
+                                       hb_req  <= not hb_req;
+                                       hb_pend <= '1';
+                                   end if;
                         when others => null;
                     end case;
                 end if;
@@ -603,6 +632,11 @@ begin
                     when 23 => rd_reg(15 downto 0) <= std_logic_vector(min_margin);
                     when 24 => rd_reg <= f_digits;
                     when 25 => rd_reg <= std_logic_vector(f_cycles);
+                    when 26 => rd_reg(0) <= grab;
+                               rd_reg(1) <= grab_held and grab;
+                    when 27 => rd_reg(16 downto 0) <= std_logic_vector(hb_addr);
+                    when 28 => rd_reg(29 downto 0) <= hb_data;
+                               rd_reg(31) <= not hb_pend;
                     when 22 => rd_reg(15 downto 0) <= std_logic_vector(g_rdata);
                                if avs_read = '1' and avs_address(8) = '0' then
                                    g_idx <= g_idx + 1;

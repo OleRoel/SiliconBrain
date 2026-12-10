@@ -413,6 +413,7 @@ On the board:
 ./nncore cam exposure 300    # sensor shutter width in rows (default 480; ~0.1 ms per row)
 ./nncore cam levels 300 2500 # manual stretch: black / white as mean 12-bit levels; 'levels auto [min]'
 ./nncore cam reg 0x35 0x10   # read / write any sensor register (here: global gain)
+./nncore cam grab f.pgm      # whole frame: 320x240 (2x2 Bayer quads), 10 bit, 16-bit PGM (HDMI holds it briefly)
 ./nncore cam stop            # feed off; run/mnist/selftest refuse to run while it is on
 ./nncore cam reinit          # sensor reset + configuration
 ```
@@ -440,6 +441,9 @@ On the board:
 | 0x044 | VIDEO_FRAMES | RO | video frames sent (60 per second) |
 | 0x048 | HDMI_INFO | RO | [7:0] setups run, [15:8] ADV7513 `0x42` (bit 6 HPD, bit 5 monitor sense), [23:16] `0x41` (bit 6 powered down), [31:24] `0x3E` (bits 7:2 detected VIC); polled every 250 ms |
 | 0x064 | NN_CYCLES | RO | nn_core `CYCLES` of the last camera inference (100 MHz cycles), shown in the HDMI info box |
+| 0x068 | GRAB | RW | bit 0 FREEZE: keep the next complete frame in the HDMI preview buffer (320x240, (R+G+G+B)/16, 10 bit); bit 1 FROZEN (RO) |
+| 0x06C | FB_ADDR | RW | word `y*320 + x`: a write starts reading words FB_ADDR .. +2 of the preview buffer |
+| 0x070 | FB_DATA | RO | bit 31 READY; word FB_ADDR in [9:0], +1 in [19:10], +2 in [29:20] |
 | 0x400 + 4w | IMAGE[w] | RO | w = 0…195: pixels 4w…4w+3 in bytes 0…3, row-major 28×28, 0 = paper … 255 = ink; w = 196…200: scores, output 2k in bits 15…0 and 2k+1 in bits 31…16 (Q8.8, signed); w = 201: [31] valid, [29:25] dy, [24:20] dx (signed CENTER shift), [16] nn_core buffer, [15:0] argmax |
 
 `make cam-sim` (`hw/cam/sim/run_sim.sh`, Questa FSE or GHDL) runs `cam_test_tb` (I²C config,

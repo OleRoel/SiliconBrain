@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 # Install (or remove) the boot-time start of live camera classification on the
 # board: nncore-camfeed.service runs quartus/board/camfeed.sh, which sets
-# threshold 64, centring and scaling and starts the feed (as make deploy does).
+# threshold 96, centring and scaling and starts the feed (as make deploy does).
 # With the image in QSPI flash (make flash) the board classifies after power-on
 # without a laptop.
 #

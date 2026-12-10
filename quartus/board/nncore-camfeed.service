@@ -10,7 +10,7 @@ After=multi-user.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment=CAM_THRESHOLD=64 CAM_SCALE=on
+Environment=CAM_THRESHOLD=96 CAM_SCALE=on
 WorkingDirectory=/home/terasic/nncore
 ExecStart=/home/terasic/nncore/camfeed.sh
 

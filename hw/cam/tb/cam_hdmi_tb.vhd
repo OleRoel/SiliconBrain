@@ -19,6 +19,9 @@
 --     FRAME_TIME = the FVAL period measured here, their ratio), once
 --     with FEED on and once with FEED off + RAW preview
 --   * the scores and the result word in the camera block's IMAGE words
+--   * GRAB: the next frame (another image) is kept in the preview buffer, a
+--     frame after it does not overwrite it; all 76,800 buffer words read
+--     through FB_ADDR / FB_DATA and compared with the 2x2 quad sums
 -- The first captured frame is written to PPM (hw/cam/sim/hdmi_frame.ppm).
 -- Run: hw/cam/sim/run_sim.sh
 library ieee;
@@ -61,6 +64,9 @@ architecture sim of cam_hdmi_tb is
     constant R_HDMI_INFO : natural := 16#048#;
     constant R_FRAME_TIME : natural := 16#01C#;
     constant R_NN_CYCLES  : natural := 16#064#;
+    constant R_GRAB    : natural := 16#068#;
+    constant R_FB_ADDR : natural := 16#06C#;
+    constant R_FB_DATA : natural := 16#070#;
     constant R_IMAGE   : natural := 16#400#;
 
     type img_t is array (0 to 783) of natural range 0 to 255;
@@ -512,6 +518,9 @@ begin
         variable q, pmin, pmax, hi, lo, r : integer;
         variable v0, v1 : integer;
         variable g_cycles : integer := 0;
+        variable img2   : img_t;
+        variable fb_err : natural := 0;
+        variable qs     : integer;
 
         procedure expect(cond : boolean; msg : string) is
         begin
@@ -761,6 +770,57 @@ begin
         wait until rising_edge(vclk) and hdmi_vs = '1';
         capture_frame("FEED off, RAW");
 
+        -- GRAB: keep the next frame (the inverted image), then send the first image again
+        for i in 0 to 783 loop
+            img2(i) := 255 - img(i);
+        end loop;
+        cam_wr(R_GRAB, x"00000001");
+        cam_rd(R_GRAB, d);
+        expect(d(1 downto 0) = "01", "GRAB before the frame = 0x" & to_hstring(d));
+        wait for 1 us;                                       -- FREEZE reaches PIXCLK (the HPS is slower)
+        gen_img <= img2;
+        gen_req <= not gen_req;
+        wait on gen_ack;
+        wait for 1 us;
+        cam_rd(R_GRAB, d);
+        expect(d(1 downto 0) = "11", "GRAB after the frame = 0x" & to_hstring(d));
+        gen_img <= img;
+        gen_req <= not gen_req;
+        wait on gen_ack;
+        cam_rd(R_FB_DATA, d);
+        expect(d(31) = '1', "FB_DATA not READY before the first read");
+        for a in 0 to 76800 / 3 loop                         -- the last read: one word, two beyond
+            cam_wr(R_FB_ADDR, std_logic_vector(to_unsigned(3 * a, 32)));
+            for t in 1 to 100 loop
+                cam_rd(R_FB_DATA, d);
+                exit when d(31) = '1';
+            end loop;
+            for k in 0 to 2 loop
+                if 3 * a + k < 76800 then
+                    qs := (pixel(img2, 2 * ((3 * a + k) mod 320),     2 * ((3 * a + k) / 320))
+                         + pixel(img2, 2 * ((3 * a + k) mod 320) + 1, 2 * ((3 * a + k) / 320))
+                         + pixel(img2, 2 * ((3 * a + k) mod 320),     2 * ((3 * a + k) / 320) + 1)
+                         + pixel(img2, 2 * ((3 * a + k) mod 320) + 1, 2 * ((3 * a + k) / 320) + 1)) / 16;
+                else
+                    qs := 0;
+                end if;
+                if d(31) /= '1' or to_integer(unsigned(d(10 * k + 9 downto 10 * k))) /= qs then
+                    if fb_err < 5 then
+                        report "FB word " & integer'image(3 * a + k) & " = "
+                            & integer'image(to_integer(unsigned(d(10 * k + 9 downto 10 * k))))
+                            & ", want " & integer'image(qs) & " (FB_DATA 0x" & to_hstring(d) & ")"
+                            severity error;
+                    end if;
+                    fb_err := fb_err + 1;
+                end if;
+            end loop;
+        end loop;
+        expect(fb_err = 0, integer'image(fb_err) & " preview buffer words wrong");
+        cam_wr(R_GRAB, x"00000000");
+        wait for 1 us;
+        cam_rd(R_GRAB, d);
+        expect(d(1 downto 0) = "00", "GRAB after release = 0x" & to_hstring(d));
+
         -- Hot plug: the transmitter resets its registers and raises INT
         hotplug <= '1';
         wait for 1 us;
@@ -782,7 +842,8 @@ begin
 
         if errors = 0 then
             report "PASS: cam_hdmi_tb (ADV7513 setup, " & integer'image(mon_frames)
-                & " video frames, 2 screens pixel-exact, vector " & integer'image(kk) & ")" severity note;
+                & " video frames, 2 screens pixel-exact, vector " & integer'image(kk)
+                & ", GRAB 76,800 words)" severity note;
         else
             report "cam_hdmi_tb: " & integer'image(errors) & " check(s) failed" severity error;
         end if;

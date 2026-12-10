@@ -5,7 +5,7 @@
 # nncore-camfeed.service, as root): FEED, CENTER, SCALE and THRESHOLD are off
 # after every FPGA configuration, so the image from QSPI flash classifies
 # nothing until they are set - as make deploy does at its end.
-# Env: CAM_THRESHOLD (default 64), CAM_SCALE (on|off, default on),
+# Env: CAM_THRESHOLD (default 96), CAM_SCALE (on|off, default on),
 #      CAM_AUTOEXP (1 = set the exposure so that white is not saturated, default 1),
 #      CAM_MULTI (on|off: read digits side by side as a number, default on; one digit
 #      behaves as without),
@@ -25,7 +25,7 @@ if [ "${CAM_AUTOEXP:-1}" = 1 ]; then
   ./nncore cam autoexposure || echo "camfeed: autoexposure failed, exposure unchanged"
 fi
 ./nncore cam levels auto "${CAM_MIN_RANGE:-1024}"
-./nncore cam threshold "${CAM_THRESHOLD:-64}"
+./nncore cam threshold "${CAM_THRESHOLD:-96}"
 ./nncore cam center on
 ./nncore cam scale "${CAM_SCALE:-on}"
 ./nncore cam multi "${CAM_MULTI:-on}"

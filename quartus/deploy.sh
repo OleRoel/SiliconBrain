@@ -13,8 +13,9 @@
 #        CAM_FEED=0        do not turn on the camera feed + centring at the end (default 1)
 #        CAM_SCALE=off     do not scale the digit to MNIST size with the feed (default on;
 #                          iPad test 2026-11-23: 95.3 % vs. 87.9 % without)
-#        CAM_THRESHOLD=<n> background threshold set with the feed (0..255, default 64,
-#                          chosen from the ring-light card test 2026-11-23; 0 = off)
+#        CAM_THRESHOLD=<n> background threshold set with the feed (0..255, default 96;
+#                          64 from the ring-light card test 2026-11-23 left shadow
+#                          blobs in the photo set-up of 2026-12-09; 0 = off)
 #        GOLDEN=<file>     golden vectors for the selftest (default nn/generated/golden.txt;
 #                          make deploy CORE=stream: nn/generated-stream/golden.txt, its cycles)
 #        QNET=<file>       the network for nncore's bit-exact reference (default
@@ -22,7 +23,7 @@
 #                          nn/generated-stream/network.qnet, written by fixfold, also CNNs)
 set -eu
 CAM_FEED=${CAM_FEED:-1}
-CAM_THRESHOLD=${CAM_THRESHOLD:-64}
+CAM_THRESHOLD=${CAM_THRESHOLD:-96}
 CAM_SCALE=${CAM_SCALE:-on}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BOARD=${1:-terasic@192.168.1.100}
