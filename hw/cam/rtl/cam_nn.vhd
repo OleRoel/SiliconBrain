@@ -108,6 +108,19 @@
 --                        FB_ADDR + 2 of the preview buffer (beyond 76,799: 0)
 --   0x070 FB_DATA    RO  [31] READY: the words of the last FB_ADDR write are here, word
 --                        FB_ADDR in [9:0], + 1 in [19:10], + 2 in [29:20]
+--   Whole-image search (CTRL.SEARCH, cam_search; needs an nn_core with 784 inputs and
+--   11 outputs, output 10 = background; FEED is then ignored):
+--   0x074 SEARCH_SEQ    RO  searches finished; the list below changes with it
+--   0x078 SEARCH_INFO   RO  [4:0] detections, [8] BUSY, [9] MISMATCH (core is not
+--                           784 -> 11, Q8.8), [31:16] windows of that search through the network
+--   0x07C SEARCH_CYCLES RO  clk cycles of that search
+--   0x080 SEARCH_MARGIN RW  [15:0] smallest margin of a detection (Q8.8, default 384 = 1.5)
+--   0x084 DET_INDEX     RW  [3:0] entry of the list for DET_A / DET_B
+--   0x088 DET_A         RO  [31] valid, [30:28] level (block size 24, 16, 8, 4, 2 px),
+--                           [27:24] digit, [21:11] centre y, [10:0] centre x (camera px;
+--                           box size 20 * block size)
+--   0x08C DET_B         RO  [16:0] margin (Q8.8)
+--   The stretch threshold is THRESHOLD; CTRL bit7 SEARCH
 --   0x400 IMAGE[w]   RO  w = 0..195: pixels 4w..4w+3 in bytes 0..3, row-major 28x28,
 --                        0 = paper .. 255 = ink (what the network got, after scaling
 --                        and centring; before the Q8.8 normalisation)
@@ -183,6 +196,9 @@ entity cam_nn is
 end entity cam_nn;
 
 architecture rtl of cam_nn is
+    -- the few multipliers here in logic: nn_core needs every DSP block of its clock region
+    attribute multstyle : string;
+    attribute multstyle of rtl : architecture is "logic";
     constant GRID   : positive := 28;
     constant SUM_W  : positive := 12 + 2 * BLOCK_LOG2;
     constant CAM_ID : std_logic_vector(31 downto 0) := x"43414D31";
@@ -235,6 +251,35 @@ architecture rtl of cam_nn is
     -- feeder
     signal f_busy      : std_logic;
     signal f_mismatch  : std_logic;
+    -- whole-image search
+    constant SEARCH_DETS : positive := 32;   -- cam_search list slots = HDMI boxes
+    signal search      : std_logic := '0';
+    signal s_sel       : std_logic := '0';   -- the search owns the nn_core master
+    signal s_feed      : std_logic;
+    signal s_en        : std_logic;
+    signal s_margin    : unsigned(15 downto 0) := to_unsigned(384, 16);
+    signal s_didx      : natural range 0 to SEARCH_DETS - 1 := 0;
+    signal s_busy, s_mismatch : std_logic;
+    signal s_seq, s_cycles : unsigned(31 downto 0);
+    signal s_ndets     : unsigned(5 downto 0);
+    signal s_nrun      : unsigned(15 downto 0);
+    signal s_deta, s_detb : std_logic_vector(31 downto 0);
+    signal s_dets      : std_logic_vector(SEARCH_DETS * 30 - 1 downto 0);
+    signal s_address   : std_logic_vector(13 downto 0);
+    signal s_read, s_write : std_logic;
+    signal s_wdata     : std_logic_vector(31 downto 0);
+    signal f_address   : std_logic_vector(13 downto 0);
+    signal f_read, f_write : std_logic;
+    signal f_wdata     : std_logic_vector(31 downto 0);
+    signal lq_we       : std_logic;
+    signal lq_x        : unsigned(8 downto 0);
+    signal lq_y        : unsigned(7 downto 0);
+    signal lq_val      : unsigned(9 downto 0);
+    signal lv_lvl      : natural range 0 to 4;
+    signal lv_y        : natural range 0 to 255;
+    signal lv_x        : integer range -16 to 511;
+    -- selected name only: "use cam_search_pkg.all" would make unsigned & unsigned ambiguous
+    signal lv_data     : work.cam_search_pkg.lv4_t;
     signal f_conflict  : std_logic;
     signal f_seq       : unsigned(31 downto 0);
     signal f_argmax    : unsigned(15 downto 0);
@@ -255,10 +300,29 @@ architecture rtl of cam_nn is
     signal grab_held   : std_logic;
     signal hb_addr     : unsigned(16 downto 0) := (others => '0');
     signal hb_req      : std_logic := '0';
-    signal hb_ack      : std_logic;
+    signal hb_ack      : std_logic := '0';
     signal hb_ack_d    : std_logic := '0';
     signal hb_pend     : std_logic := '0';
-    signal hb_data     : std_logic_vector(29 downto 0);
+    signal hb_data     : std_logic_vector(29 downto 0) := (others => '0');
+    -- FB_ADDR reads come from level 4 of d5m_levels (the same quads, frozen with
+    -- the preview), through the level port while the search does not use it
+    signal g_req_d     : std_logic := '0';
+    signal g_want      : std_logic := '0';
+    signal g_act       : std_logic := '0';
+    signal g_n         : natural range 0 to 2 := 0;
+    type g_state_t is (G_IDLE, G_CONV, G_RD);
+    signal g_st        : g_state_t := G_IDLE;
+    signal g_a         : unsigned(16 downto 0) := (others => '0');
+    signal g_ye        : natural range 0 to 255 := 0;
+    signal g_y         : natural range 0 to 255 := 0;
+    signal g_x         : natural range 0 to 319 := 0;
+    signal g_t0, g_t1  : std_logic := '0';
+    signal g_o0, g_o1  : std_logic := '0';
+    signal g_k0, g_k1  : natural range 0 to 2 := 0;
+    signal s_lv_lvl    : natural range 0 to 4;
+    signal s_lv_y      : natural range 0 to 255;
+    signal s_lv_x      : integer range -16 to 511;
+    signal s_frame     : std_logic;
     signal vframes     : unsigned(31 downto 0);
     signal tx_scl      : std_logic;
     signal tx_sda_oe   : std_logic;
@@ -409,7 +473,7 @@ begin
         generic map(SUM_W => SUM_W, GRID => GRID, FRAC => FRAC)
         port map(
             clk => clk, rst => reset,
-            feed => feed, manual => manual, center => center, scale => scale, multi => multi, black => black, white => white,
+            feed => s_feed, manual => manual, center => center, scale => scale, multi => multi, black => black, white => white,
             min_range => min_range, threshold => threshold, min_side => min_digit, min_contrast => min_contr,
             flat => flat, cal_req => cal_req, cal_busy => cal_busy, min_margin => min_margin,
             g_we => g_we, g_wa => g_wa, g_wd => g_wd, g_raddr => g_idx, g_rdata => g_rdata,
@@ -418,8 +482,8 @@ begin
             frm_ready => frm_ready, frm_bank => frm_bank, frm_min => frm_min,
             frm_max => frm_max, sum_bank => sum_bank, sum_addr => sum_addr,
             sum_data => sum_data,
-            avm_address => avm_address, avm_read => avm_read, avm_write => avm_write,
-            avm_writedata => avm_writedata, avm_readdata => avm_readdata,
+            avm_address => f_address, avm_read => f_read, avm_write => f_write,
+            avm_writedata => f_wdata, avm_readdata => avm_readdata,
             avm_waitrequest => avm_waitrequest, avm_readdatavalid => avm_readdatavalid,
             busy => f_busy, mismatch => f_mismatch, conflict => f_conflict,
             seq => f_seq, argmax => f_argmax, no_digit => f_nodigit, unsure => f_unsure, digits => f_digits, nn_buf => f_buf, nn_count => f_count,
@@ -436,13 +500,136 @@ begin
             pixclk => d5m_pixclk, fval => d5m_fval, lval => d5m_lval, data => d5m_d,
             rd_clk => vclk, rd_addr => fb_addr, rd_data => fb_data,
             host_clk => clk, freeze => grab, frozen => grab_held,
-            h_addr => hb_addr, h_req => hb_req, h_ack => hb_ack, h_data => hb_data
+            q_we => lq_we, q_x => lq_x, q_y => lq_y, q_val => lq_val
         );
+
+    -- ---- Whole-image search ---------------------------------------------------
+    levels : entity work.d5m_levels
+        port map(pixclk => d5m_pixclk, q_we => lq_we, q_x => lq_x, q_y => lq_y, q_val => lq_val,
+                 clk => clk, rd_lvl => lv_lvl, rd_y => lv_y, rd_x => lv_x, rd_data => lv_data);
+
+    searcher : entity work.cam_search
+        generic map(FRAC => FRAC, MAX_DETS => SEARCH_DETS)
+        port map(
+            clk => clk, rst => reset, enable => s_en, frame_pulse => s_frame,
+            threshold => threshold, min_margin => s_margin,
+            lv_lvl => s_lv_lvl, lv_y => s_lv_y, lv_x => s_lv_x, lv_data => lv_data,
+            avm_address => s_address, avm_read => s_read, avm_write => s_write,
+            avm_writedata => s_wdata, avm_readdata => avm_readdata,
+            avm_waitrequest => avm_waitrequest, avm_readdatavalid => avm_readdatavalid,
+            busy => s_busy, mismatch => s_mismatch, seq => s_seq, n_dets => s_ndets,
+            n_run => s_nrun, cycles => s_cycles, det_idx => s_didx, det_a => s_deta,
+            det_b => s_detb, dets_flat => s_dets, dbg_valid => open, dbg_arg => open, dbg_margin => open);
+
+    -- FB_ADDR reads: three words from level 4, started only while no search runs
+    -- or is about to start (a search start waits while the read is under way)
+    s_frame <= frm_ready and not g_act;
+    lv_lvl <= 4   when g_act = '1' else s_lv_lvl;
+    lv_y   <= g_y when g_act = '1' else s_lv_y;
+    lv_x   <= g_x when g_act = '1' else s_lv_x;
+
+    grab_rd : process(clk)
+        variable xa : integer;
+    begin
+        if rising_edge(clk) then
+            g_req_d <= hb_req;
+            if hb_req /= g_req_d then
+                g_want <= '1';
+            end if;
+            g_t0 <= '0';
+            case g_st is
+                when G_IDLE =>
+                    if g_want = '1' and s_busy = '0' and frm_ready = '0' and g_t0 = '0' and g_t1 = '0' then
+                        g_want <= '0';
+                        g_act  <= '1';
+                        g_a    <= hb_addr;
+                        -- y = hb_addr / 320 or one more (6554 / 2^21 is a bit over 1 / 320)
+                        g_ye   <= to_integer(shift_right(hb_addr * to_unsigned(6554, 13), 21)(7 downto 0));
+                        g_st   <= G_CONV;
+                    end if;
+                when G_CONV =>
+                    xa := to_integer(g_a) - 320 * g_ye;
+                    if g_a >= 320 * 240 then   -- beyond the frame: reads 0 (g_o0)
+                        g_y <= 0;
+                        g_x <= 0;
+                    elsif xa < 0 then
+                        g_y <= g_ye - 1;
+                        g_x <= xa + 320;
+                    else
+                        g_y <= g_ye;
+                        g_x <= xa;
+                    end if;
+                    g_n  <= 0;
+                    g_st <= G_RD;
+                when G_RD =>                   -- block 0 of the read at (g_x, g_y) is word g_a
+                    g_t0 <= '1';
+                    g_k0 <= g_n;
+                    if g_a < 320 * 240 then g_o0 <= '0'; else g_o0 <= '1'; end if;
+                    g_a <= g_a + 1;
+                    if g_x = 319 then
+                        g_x <= 0;
+                        if g_y < 255 then g_y <= g_y + 1; end if;
+                    else
+                        g_x <= g_x + 1;
+                    end if;
+                    if g_n = 2 then
+                        g_act <= '0';
+                        g_st  <= G_IDLE;
+                    else
+                        g_n <= g_n + 1;
+                    end if;
+            end case;
+            -- level-port data arrive two clocks after the address
+            g_t1 <= g_t0; g_k1 <= g_k0; g_o1 <= g_o0;
+            if g_t1 = '1' then
+                case g_k1 is
+                    when 0 =>      hb_data(9 downto 0)   <= std_logic_vector(lv_data(0));
+                    when 1 =>      hb_data(19 downto 10) <= std_logic_vector(lv_data(0));
+                    when others => hb_data(29 downto 20) <= std_logic_vector(lv_data(0));
+                end case;
+                if g_o1 = '1' then
+                    case g_k1 is
+                        when 0 =>      hb_data(9 downto 0)   <= (others => '0');
+                        when 1 =>      hb_data(19 downto 10) <= (others => '0');
+                        when others => hb_data(29 downto 20) <= (others => '0');
+                    end case;
+                end if;
+                if g_k1 = 2 then
+                    hb_ack <= not hb_ack;
+                end if;
+            end if;
+            if reset = '1' then
+                g_want <= '0';
+                g_act  <= '0';
+                g_st   <= G_IDLE;
+                g_t0   <= '0';
+                g_t1   <= '0';
+            end if;
+        end if;
+    end process;
+
+    -- the nn_core master changes hands only while neither user has a frame in flight
+    master_sel : process(clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                s_sel <= '0';
+            elsif f_busy = '0' and s_busy = '0' and frm_ready = '0' then
+                s_sel <= search;
+            end if;
+        end if;
+    end process;
+    s_feed <= feed and not s_sel;
+    s_en   <= search and s_sel;
+    avm_address   <= s_address when s_sel = '1' else f_address;
+    avm_read      <= s_read    when s_sel = '1' else f_read;
+    avm_write     <= s_write   when s_sel = '1' else f_write;
+    avm_writedata <= s_wdata   when s_sel = '1' else f_wdata;
 
     video : entity work.hdmi_preview
         generic map(CAM_W => GEOM_PIXELS, CAM_H => GEOM_LINES, X0 => X0, Y0 => Y0,
                     WIN => GRID * 2 ** BLOCK_LOG2, BLOCK_LOG2 => BLOCK_LOG2,
-                    PUBLISH_LOG2 => PUBLISH_LOG2)
+                    PUBLISH_LOG2 => PUBLISH_LOG2, N_BOX => SEARCH_DETS)
         port map(
             clk => clk, rst => reset,
             frm_ready => frm_ready, frm_min => frm_min, frm_max => frm_max,
@@ -451,6 +638,7 @@ begin
             lev_ready => lev_ready, lev_min => lev_min, lev_max => lev_max,
             res_we => res_we, res_wa => res_wa, res_wd => res_wd, res_front => res_front,
             nn_cycles => f_cycles, frame_time => frame_time, vframes => vframes,
+            srch_on => search, srch_dets => s_dets,
             vclk => vclk, fb_addr => fb_addr, fb_data => fb_data,
             rgb => hdmi_d, de => hdmi_de, hs => hdmi_hs, vs => hdmi_vs
         );
@@ -504,6 +692,9 @@ begin
                 scale     <= '0';
                 flat      <= '0';
                 multi     <= '0';
+                search    <= '0';
+                s_margin  <= to_unsigned(384, 16);
+                s_didx    <= 0;
                 min_margin <= to_unsigned(640, 16);
                 g_idx     <= (others => '0');
                 black     <= (others => '0');
@@ -528,6 +719,7 @@ begin
                             scale    <= avs_writedata(4);
                             flat     <= avs_writedata(5);
                             multi    <= avs_writedata(6);
+                            search   <= avs_writedata(7);
                             conflict <= '0';
                             if avs_writedata(10) = '1' then
                                 cal_req <= '1';
@@ -562,6 +754,8 @@ begin
                                    g_idx <= g_idx + 1;
                         when 23 => min_margin <= unsigned(avs_writedata(15 downto 0));
                         when 26 => grab <= avs_writedata(0);
+                        when 32 => s_margin <= unsigned(avs_writedata(15 downto 0));
+                        when 33 => s_didx <= to_integer(unsigned(avs_writedata(4 downto 0)));
                         when 27 => if hb_pend = '0' then   -- ignored while a read is under way
                                        hb_addr <= unsigned(avs_writedata(16 downto 0));
                                        hb_req  <= not hb_req;
@@ -601,6 +795,7 @@ begin
                                rd_reg(4) <= scale;
                                rd_reg(5) <= flat;
                                rd_reg(6) <= multi;
+                               rd_reg(7) <= search;
                     when 2  => rd_reg <= status;
                     when 3  => rd_reg(15 downto 0) <= chip_id;
                     when 4  => rd_reg(15 downto 0) <= req_rdata;
@@ -637,6 +832,16 @@ begin
                     when 27 => rd_reg(16 downto 0) <= std_logic_vector(hb_addr);
                     when 28 => rd_reg(29 downto 0) <= hb_data;
                                rd_reg(31) <= not hb_pend;
+                    when 29 => rd_reg <= std_logic_vector(s_seq);
+                    when 30 => rd_reg(5 downto 0) <= std_logic_vector(s_ndets);
+                               rd_reg(8) <= s_busy;
+                               rd_reg(9) <= s_mismatch;
+                               rd_reg(31 downto 16) <= std_logic_vector(s_nrun);
+                    when 31 => rd_reg <= std_logic_vector(s_cycles);
+                    when 32 => rd_reg(15 downto 0) <= std_logic_vector(s_margin);
+                    when 33 => rd_reg(4 downto 0) <= std_logic_vector(to_unsigned(s_didx, 5));
+                    when 34 => rd_reg <= s_deta;
+                    when 35 => rd_reg <= s_detb;
                     when 22 => rd_reg(15 downto 0) <= std_logic_vector(g_rdata);
                                if avs_read = '1' and avs_address(8) = '0' then
                                    g_idx <= g_idx + 1;

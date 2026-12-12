@@ -1091,7 +1091,9 @@ static int cam_grab(nn_hal *h, const char *path)
     for (unsigned a = 0; a < n; a += 3) {
         uint32_t w = 0;
         nn_hal_write32(h, CAM_REG_FB_ADDR, a);
-        for (t = 0; t < 1000 && !((w = nn_hal_read32(h, CAM_REG_FB_DATA)) & CAM_FB_READY); t++) {}
+        /* the words come from the level port, which a running search holds for up to ~50 ms */
+        double tw = now_us();
+        while (!((w = nn_hal_read32(h, CAM_REG_FB_DATA)) & CAM_FB_READY) && now_us() - tw < 200000.0) {}
         if (!(w & CAM_FB_READY)) {
             nn_hal_write32(h, CAM_REG_GRAB, 0);
             fprintf(stderr, "error: preview buffer word %u not READY (FB_DATA = 0x%08x)\n", a, w);
@@ -1116,6 +1118,72 @@ static int cam_grab(nn_hal *h, const char *path)
     printf("grab: %ux%u frame (2x2 quads of 640x480, 10 bit) to %s, values %u .. %u;"
            " frame after %.0f ms, read in %.0f ms\n", CAM_FB_W, CAM_FB_H, path, lo, hi,
            (t1 - t0) / 1e3, (t2 - t1) / 1e3);
+    return 0;
+}
+
+/* Whole-image search (CTRL.SEARCH): settings, then the last list (read until SEARCH_SEQ
+   did not change while reading it) */
+static int cam_search(core_t *c, nn_hal *h, int argc, char **argv)
+{
+    uint32_t ctrl = nn_hal_read32(h, CAM_REG_CTRL) & CAM_CTRL_MODE;
+    if (argc > 0 && !strcmp(argv[0], "on")) {
+        if (c->n_in != CAM_IMG_SIZE * CAM_IMG_SIZE || c->n_out != 11) {
+            fprintf(stderr, "error: core is %u -> %u, the search needs 784 -> 11 (output 10 = background)\n",
+                    c->n_in, c->n_out);
+            return 2;
+        }
+        nn_hal_write32(h, CAM_REG_CTRL, (ctrl & ~CAM_CTRL_FEED) | CAM_CTRL_SEARCH);
+        printf("search on: every frame is searched for digits (HDMI shows boxes); 'nncore cam search off' ends it\n");
+        return 0;
+    }
+    if (argc > 0 && !strcmp(argv[0], "off")) {
+        nn_hal_write32(h, CAM_REG_CTRL, ctrl & ~CAM_CTRL_SEARCH);
+        printf("search off\n");
+        return 0;
+    }
+    if (argc > 0 && !strcmp(argv[0], "margin")) {
+        char *end = "";
+        double t = argc > 1 ? strtod(argv[1], &end) : -1;
+        if (argc != 2 || *end || t < 0 || t > 255) {
+            fprintf(stderr, "usage: nncore cam search margin <score 0..255>\n");
+            return 2;
+        }
+        nn_hal_write32(h, CAM_REG_SEARCH_MARGIN, (uint32_t)(t * 256.0 + 0.5));
+    } else if (argc > 0) {
+        fprintf(stderr, "usage: nncore cam search [on|off|margin <score>]\n");
+        return 2;
+    }
+    uint32_t mg = nn_hal_read32(h, CAM_REG_SEARCH_MARGIN) & 0xFFFFu;
+    printf("search %s, margin %.2f\n", (ctrl & CAM_CTRL_SEARCH) ? "on" : "off", mg / 256.0);
+    uint32_t seq, info = 0, cyc = 0, da[CAM_SEARCH_MAX_DETS], db[CAM_SEARCH_MAX_DETS];
+    for (int tries = 0; tries < 10; tries++) {
+        seq  = nn_hal_read32(h, CAM_REG_SEARCH_SEQ);
+        info = nn_hal_read32(h, CAM_REG_SEARCH_INFO);
+        cyc  = nn_hal_read32(h, CAM_REG_SEARCH_CYCLES);
+        for (uint32_t k = 0; k < CAM_SEARCH_MAX_DETS; k++) {
+            nn_hal_write32(h, CAM_REG_DET_INDEX, k);
+            da[k] = nn_hal_read32(h, CAM_REG_DET_A);
+            db[k] = nn_hal_read32(h, CAM_REG_DET_B);
+        }
+        if (nn_hal_read32(h, CAM_REG_SEARCH_SEQ) == seq)
+            break;
+    }
+    if (info & CAM_SEARCH_MISMATCH)
+        printf("MISMATCH: nn_core is not 784 -> 11 inputs/outputs in Q8.8\n");
+    if (!seq) {
+        printf("no search finished yet\n");
+        return 0;
+    }
+    printf("search %u: %u windows through the network in %.1f ms, %u detection(s)\n", seq,
+           CAM_SEARCH_RUN(info), cyc / 1e5, CAM_SEARCH_N(info));
+    static const unsigned block[5] = {24, 16, 8, 4, 2};
+    for (uint32_t k = 0; k < CAM_SEARCH_MAX_DETS; k++) {
+        if (!(da[k] & CAM_DET_VALID)) continue;
+        unsigned lv = CAM_DET_LEVEL(da[k]);
+        printf("  digit %u at (%u, %u), box %u px, margin %.2f\n", CAM_DET_DIGIT(da[k]),
+               CAM_DET_CX(da[k]), CAM_DET_CY(da[k]), lv < 5 ? 20 * block[lv] : 0,
+               (db[k] & 0x1FFFFu) / 256.0);
+    }
     return 0;
 }
 
@@ -1400,6 +1468,8 @@ static int cmd_cam(core_t *c, uint64_t cam_base, int argc, char **argv)
     } else if (!strcmp(sub, "grab")) {
         if (argc != 2) { fprintf(stderr, "usage: nncore cam grab FILE.pgm\n"); ret = 2; }
         else ret = cam_grab(h, argv[1]);
+    } else if (!strcmp(sub, "search")) {
+        ret = cam_search(c, h, argc - 1, argv + 1);
     } else if (!strcmp(sub, "reinit")) {
         nn_hal_write32(h, CAM_REG_CTRL, nn_hal_read32(h, CAM_REG_CTRL) | CAM_CTRL_REINIT);
         nn_hal_barrier(h);
@@ -1430,6 +1500,7 @@ static int cmd_cam(core_t *c, uint64_t cam_base, int argc, char **argv)
             "       nncore cam exposure [rows]          sensor shutter width (default 480)\n"
             "       nncore cam levels [auto [min] | <black> <white>]   stretch levels, 12-bit units\n"
             "       nncore cam grab FILE.pgm            whole frame, 320x240 (2x2 quads), 10 bit, as PGM\n"
+            "       nncore cam search [on|off|margin S] whole-image digit search (core 784 -> 11), last list\n"
             "       nncore cam reg <addr> [value]       read / write a sensor register (I2C)\n"
             "       nncore cam reinit                   sensor reset + configuration\n");
         ret = 2;
@@ -1448,7 +1519,7 @@ static void usage(void)
         "  selftest <golden.txt>    bit-exact check against vectors from nn-train\n"
         "  probe                    diagnose bridge / loaded FPGA image (no ID check)\n"
         "  bench <qnet> <csv> [-n N] [-r R]  time the same network on the CPU (no FPGA)\n"
-        "  cam [status|watch|start|stop|center|scale|threshold|preview|hdmi|exposure|levels|reg|reinit]\n"
+        "  cam [status|watch|start|stop|center|scale|threshold|preview|hdmi|exposure|levels|grab|search|reg|reinit]\n"
         "                           TRDB-D5M camera -> nn_core, HDMI preview\n"
         "Options: -b physical base (default 0x%08lx), --cam camera base (default 0x%08lx),\n"
         "         -v verbose, --raw print raw fixed-point\n"

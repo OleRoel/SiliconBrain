@@ -32,6 +32,9 @@ add_fileset_file hdmi_layout_pkg.vhd VHDL PATH ../rtl/hdmi_layout_pkg.vhd
 add_fileset_file d5m_preview_buf.vhd VHDL PATH ../rtl/d5m_preview_buf.vhd
 add_fileset_file hdmi_preview.vhd    VHDL PATH ../rtl/hdmi_preview.vhd
 add_fileset_file adv7513_config.vhd  VHDL PATH ../rtl/adv7513_config.vhd
+add_fileset_file cam_search_pkg.vhd  VHDL PATH ../rtl/cam_search_pkg.vhd
+add_fileset_file d5m_levels.vhd      VHDL PATH ../rtl/d5m_levels.vhd
+add_fileset_file cam_search.vhd      VHDL PATH ../rtl/cam_search.vhd
 add_fileset_file cam_nn.vhd          VHDL PATH ../rtl/cam_nn.vhd TOP_LEVEL_FILE
 
 # --- clock / reset (same 100 MHz as nn_core and the LWH2F bridge) -------------

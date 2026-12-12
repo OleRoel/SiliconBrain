@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 Ole Roel
 # SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
-# Start live camera classification on the DE25-Nano (run at boot by
+# Start live camera classification (or, for a network with 11 outputs, the
+# whole-image search) on the DE25-Nano (run at boot by
 # nncore-camfeed.service, as root): FEED, CENTER, SCALE and THRESHOLD are off
 # after every FPGA configuration, so the image from QSPI flash classifies
 # nothing until they are set - as make deploy does at its end.
@@ -32,5 +33,10 @@ fi
 if [ -f flatfield.txt ]; then
   ./nncore cam flatfield load flatfield.txt
 fi
-./nncore cam start
+# a 784 -> 11 network (digits + background) is the whole-image search's
+if ./nncore info | grep -q "784 inputs -> 11 outputs"; then
+  ./nncore cam search on
+else
+  ./nncore cam start
+fi
 ./nncore info | grep network

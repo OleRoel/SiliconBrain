@@ -23,7 +23,7 @@ cd "$WORK"
   echo 'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files'
   echo 'set_global_assignment -name SDC_FILE cam_check.sdc'
   for f in i2c_byte_engine d5m_i2c_config d5m_frame_stats d5m_gray28 cam_nn_feeder \
-           hdmi_layout_pkg d5m_preview_buf hdmi_preview adv7513_config cam_nn; do
+           hdmi_layout_pkg d5m_preview_buf hdmi_preview adv7513_config cam_search_pkg d5m_levels cam_search cam_nn; do
     echo "set_global_assignment -name VHDL_FILE $ROOT/hw/cam/rtl/$f.vhd"
   done
   echo 'set_instance_assignment -name VIRTUAL_PIN ON -to reset'

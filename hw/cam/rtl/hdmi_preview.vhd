@@ -25,6 +25,10 @@
 --   * every 2^PUBLISH_LOG2 cycles the display state (base, M, FEED, result
 --     bank, nn_cycles, frame period) goes to the video side: hold registers
 --     + toggle
+--   * the search list (srch_dets, N_BOX x [29] valid, [28:25] digit, [24:22] level,
+--     [21:11] cy, [10:0] cx) goes along with the display state; each valid
+--     entry is drawn as a 2-pixel box of 20 blocks around its centre with its
+--     digit (font x2) in the top left corner, green
 -- vclk domain (25.2 MHz): the display state is taken over at the start of
 -- vertical blanking, the scores and the result of the shown bank are read in
 -- the first blanking line; in the fourth the info values are computed (a
@@ -55,7 +59,8 @@ entity hdmi_preview is
         Y0           : natural  := 16;
         WIN          : positive := 448;
         BLOCK_LOG2   : positive := 4;      -- d5m_gray28 block size
-        PUBLISH_LOG2 : positive := 16
+        PUBLISH_LOG2 : positive := 16;
+        N_BOX        : positive := 32      -- search boxes (cam_search MAX_DETS)
     );
     port(
         clk       : in  std_logic;
@@ -82,6 +87,8 @@ entity hdmi_preview is
         res_front : in  std_logic;
         nn_cycles : in  unsigned(31 downto 0);   -- CYCLES of the feeder's last inference
         frame_time : in unsigned(31 downto 0);   -- clk cycles between the last two camera frames
+        srch_on   : in  std_logic := '0';        -- whole-image search: boxes instead of the window
+        srch_dets : in  std_logic_vector(N_BOX * 30 - 1 downto 0) := (others => '0'); -- cam_search list
         vframes   : out unsigned(31 downto 0);   -- clk domain: video frames sent
 
         vclk      : in  std_logic;
@@ -130,6 +137,17 @@ architecture rtl of hdmi_preview is
     signal hold_m    : gain_t := to_unsigned(RAW_M, 20);
     signal hold_feed : std_logic := '0';
     signal hold_flat : std_logic := '0';
+    signal hold_srch : std_logic := '0';
+    signal hold_dets : std_logic_vector(N_BOX * 30 - 1 downto 0) := (others => '0');
+    signal p_srch    : std_logic := '0';
+    signal p_dets    : std_logic_vector(N_BOX * 30 - 1 downto 0) := (others => '0');
+    signal a_srch    : std_logic := '0';
+    type sd_nat_t is array (0 to N_BOX - 1) of natural range 0 to 2047;
+    type sd_dig_t is array (0 to N_BOX - 1) of natural range 0 to 9;
+    signal a_sv      : std_logic_vector(N_BOX - 1 downto 0) := (others => '0');
+    signal a_scx, a_scy : sd_nat_t := (others => 0);
+    signal a_sh      : sd_nat_t := (others => 0);   -- half box size
+    signal a_sdig    : sd_dig_t := (others => 0);
     signal p_flat    : std_logic := '0';
     signal a_flat    : std_logic := '0';
     type gram_t is array (0 to 783) of unsigned(15 downto 0);
@@ -171,12 +189,17 @@ architecture rtl of hdmi_preview is
         lgy            : natural range 0 to 6;
         bx             : natural range 0 to BAR_LEN - 1;
         dbit, lbit     : std_logic;
+        sedge, slbl    : std_logic;                       -- search box outline, its digit cell
+        sg             : natural range 0 to 9;
+        sgx            : natural range 0 to 4;
+        sgy            : natural range 0 to 6;
+        sbit           : std_logic;
         bar, winner    : std_logic;
         npix           : std_logic_vector(7 downto 0);
     end record;
     constant PIX_0 : pix_t := ('0', '1', '1', '0', '0', '0', '0', '0', '0', 0, '0', 0, 0, 0, 0,
                                '0', '0', '0', '0', '0', 0, 0, 0, '0',
-                               0, 0, 0, '0', '0', '0', '0', (others => '0'));
+                               0, 0, 0, '0', '0', '0', '0', 0, 0, 0, '0', '0', '0', (others => '0'));
     -- several digits (feeder word 203): up to 4 small glyphs (scale 3, pitch 20) in the panel
     constant MD_X     : natural := 553;
     constant MD_Y     : natural := DIG_Y + 17;
@@ -343,6 +366,8 @@ begin
                 end if;
                 hold_feed <= feed;
                 hold_flat <= flat;
+                hold_srch <= srch_on;
+                hold_dets <= srch_dets;
                 hold_bank <= res_front;
                 pub_tgl   <= not pub_tgl;
             end if;
@@ -422,6 +447,7 @@ begin
         variable ich    : natural range 0 to 15;
         variable icol   : natural range 0 to 11;
         variable bcd    : bcd_t;
+        variable sdx, sdy, slx, sly : integer range -4096 to 4095;
     begin
         if rising_edge(vclk) then
             vrst_s <= vrst_s(1 downto 0) & rst;
@@ -433,6 +459,8 @@ begin
                 p_m    <= hold_m;
                 p_feed <= hold_feed;
                 p_flat <= hold_flat;
+                p_srch <= hold_srch;
+                p_dets <= hold_dets;
                 p_bank <= hold_bank;
                 p_cyc  <= hold_cyc;
                 p_per  <= hold_per;
@@ -456,6 +484,20 @@ begin
                 a_m    <= p_m;
                 a_feed <= p_feed;
                 a_flat <= p_flat;
+                a_srch <= p_srch;
+                for e in 0 to N_BOX - 1 loop
+                    a_sv(e)   <= p_dets(30 * e + 29);
+                    a_sdig(e) <= to_integer(unsigned(p_dets(30 * e + 28 downto 30 * e + 25))) mod 10;
+                    a_scy(e)  <= to_integer(unsigned(p_dets(30 * e + 21 downto 30 * e + 11)));
+                    a_scx(e)  <= to_integer(unsigned(p_dets(30 * e + 10 downto 30 * e)));
+                    case to_integer(unsigned(p_dets(30 * e + 24 downto 30 * e + 22))) is
+                        when 0      => a_sh(e) <= 240;
+                        when 1      => a_sh(e) <= 160;
+                        when 2      => a_sh(e) <= 80;
+                        when 3      => a_sh(e) <= 40;
+                        when others => a_sh(e) <= 20;
+                    end case;
+                end loop;
                 a_bank <= p_bank;
                 a_cyc  <= p_cyc;
                 a_per  <= p_per;
@@ -601,6 +643,29 @@ begin
                             (y = VS_START + V_SYNC and x < HS_START)));
             camv := x < CAM_W and y < CAM_H;
             s1.cam <= b(camv);
+            -- search boxes: outline of any entry; the digit cell of the lowest entry
+            s1.sedge <= '0';
+            s1.slbl  <= '0';
+            s1.sg    <= 0;
+            s1.sgx   <= 0;
+            s1.sgy   <= 0;
+            for e in N_BOX - 1 downto 0 loop
+                if a_srch = '1' and a_sv(e) = '1' then
+                    sdx := abs (x - a_scx(e));
+                    sdy := abs (y - a_scy(e));
+                    if sdx <= a_sh(e) and sdy <= a_sh(e) and (sdx >= a_sh(e) - 1 or sdy >= a_sh(e) - 1) then
+                        s1.sedge <= '1';
+                    end if;
+                    slx := x - (a_scx(e) - a_sh(e) + 4);
+                    sly := y - (a_scy(e) - a_sh(e) + 4);
+                    if slx >= 0 and slx < 10 and sly >= 0 and sly < 14 then
+                        s1.slbl <= '1';
+                        s1.sg   <= a_sdig(e);
+                        s1.sgx  <= slx / 2;
+                        s1.sgy  <= sly / 2;
+                    end if;
+                end if;
+            end loop;
             if camv then
                 fb_addr_r <= to_unsigned((y / 2) * CAM_BW + x / 2, 17);
             else
@@ -735,6 +800,7 @@ begin
             -- B: font and bars (RAM reads in flight)
             s2      <= s1;
             s2.dbit <= glyph_bit(s1.g, s1.gy, s1.gx);
+            s2.sbit <= glyph_bit(s1.sg, s1.sgy, s1.sgx);
             s2.lbit <= glyph_bit(s1.k, s1.lgy, s1.lgx);
             s2.ibit <= glyph_bit(s1.ig, s1.igy, s1.igx) and s1.itxt;
             s2.bar  <= b(s1.bx < blen(s1.k));
@@ -824,7 +890,9 @@ begin
                 else
                     rgb_r <= C_PANEL;
                 end if;
-            elsif s5.border = '1' then
+            elsif s5.cam = '1' and (s5.sedge = '1' or (s5.slbl = '1' and s5.sbit = '1')) then
+                rgb_r <= C_ON;
+            elsif s5.border = '1' and a_srch = '0' then
                 if a_feed = '1' then
                     rgb_r <= C_ON;
                 else

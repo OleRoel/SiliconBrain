@@ -23,6 +23,7 @@ NN=../../../build/vhdl/NNCore.topEntity
 RTL="../rtl/i2c_byte_engine.vhd ../rtl/d5m_i2c_config.vhd ../rtl/d5m_frame_stats.vhd
      ../rtl/d5m_gray28.vhd ../rtl/cam_nn_feeder.vhd ../rtl/hdmi_layout_pkg.vhd
      ../rtl/d5m_preview_buf.vhd ../rtl/hdmi_preview.vhd ../rtl/adv7513_config.vhd
+     ../rtl/cam_search_pkg.vhd ../rtl/d5m_levels.vhd ../rtl/cam_search.vhd
      ../rtl/cam_nn.vhd"
 TB="../rtl/cam_test_top.vhd ../tb/mt9p001_i2c_model.vhd ../tb/adv7513_i2c_model.vhd
     ../tb/cam_test_tb.vhd"

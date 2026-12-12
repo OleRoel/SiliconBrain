@@ -60,6 +60,25 @@
 #define CAM_FB_READY       (1u << 31)
 #define CAM_FB_W           320u   /* preview buffer: 2x2 Bayer quads of the 640x480 frame, */
 #define CAM_FB_H           240u   /* each (R + G + G + B) / 16, 10 bit */
+/* whole-image search (CTRL.SEARCH, hw/cam/rtl/cam_search.vhd; core 784 -> 11, output 10 = background) */
+#define CAM_REG_SEARCH_SEQ    0x074u /* RO  searches finished; the list changes with it */
+#define CAM_REG_SEARCH_INFO   0x078u /* RO  [5:0] detections, [8] BUSY, [9] MISMATCH, [31:16] windows through the network */
+#define CAM_REG_SEARCH_CYCLES 0x07Cu /* RO  clk cycles of that search */
+#define CAM_REG_SEARCH_MARGIN 0x080u /* RW  [15:0] smallest margin of a detection, Q8.8 (default 384) */
+#define CAM_REG_DET_INDEX     0x084u /* RW  [4:0] list entry for DET_A / DET_B */
+#define CAM_REG_DET_A         0x088u /* RO  [31] valid, [30:28] level, [27:24] digit, [21:11] cy, [10:0] cx */
+#define CAM_REG_DET_B         0x08Cu /* RO  [16:0] margin, Q8.8 */
+#define CAM_SEARCH_N(i)       ((i) & 0x3Fu)
+#define CAM_SEARCH_BUSY       (1u << 8)
+#define CAM_SEARCH_MISMATCH   (1u << 9)
+#define CAM_SEARCH_RUN(i)     ((i) >> 16)
+#define CAM_SEARCH_MAX_DETS   32u
+#define CAM_SEARCH_MARGIN_DEFAULT 384u
+#define CAM_DET_VALID         (1u << 31)
+#define CAM_DET_LEVEL(a)      (((a) >> 28) & 7u)
+#define CAM_DET_DIGIT(a)      (((a) >> 24) & 0xFu)
+#define CAM_DET_CY(a)         (((a) >> 11) & 0x7FFu)
+#define CAM_DET_CX(a)         ((a) & 0x7FFu)
 #define CAM_DIGITS_MULTI   (1u << 31)
 #define CAM_DIGITS_COUNT(w) (((w) >> 28) & 7u)
 #define CAM_DIGITS_UNSURE(w, k) (((w) >> (24 + (k))) & 1u)
@@ -102,10 +121,11 @@
 #define CAM_CTRL_SCALE     (1u << 4) /* before centring, scale the digit's bounding box to 20 pixels (as MNIST) */
 #define CAM_CTRL_FLAT      (1u << 5) /* correct each block sum with its flat-field gain (vignetting, uneven light) */
 #define CAM_CTRL_MULTI     (1u << 6) /* several digits side by side (with SCALE): split at empty columns */
+#define CAM_CTRL_SEARCH    (1u << 7) /* whole-image search instead of the 28x28 window (FEED ignored) */
 #define CAM_CTRL_REINIT    (1u << 8)
 #define CAM_CTRL_HDMI_REINIT (1u << 9)
 #define CAM_CTRL_FLAT_CAL  (1u << 10) /* write 1: compute the gains from the next frame (white page) */
-#define CAM_CTRL_MODE      (CAM_CTRL_FEED | CAM_CTRL_MANUAL | CAM_CTRL_RAW | CAM_CTRL_CENTER | CAM_CTRL_SCALE | CAM_CTRL_FLAT | CAM_CTRL_MULTI) /* read back */
+#define CAM_CTRL_MODE      (CAM_CTRL_FEED | CAM_CTRL_MANUAL | CAM_CTRL_RAW | CAM_CTRL_CENTER | CAM_CTRL_SCALE | CAM_CTRL_FLAT | CAM_CTRL_MULTI | CAM_CTRL_SEARCH) /* read back */
 
 #define CAM_ST_CFG_DONE    (1u << 0) /* I2C init finished */
 #define CAM_ST_ID_OK       (1u << 1) /* CHIP_VERSION = 0x1801 */

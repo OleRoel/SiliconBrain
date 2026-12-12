@@ -414,6 +414,8 @@ On the board:
 ./nncore cam levels 300 2500 # manual stretch: black / white as mean 12-bit levels; 'levels auto [min]'
 ./nncore cam reg 0x35 0x10   # read / write any sensor register (here: global gain)
 ./nncore cam grab f.pgm      # whole frame: 320x240 (2x2 Bayer quads), 10 bit, 16-bit PGM (HDMI holds it briefly)
+./nncore cam search on       # whole-image search (core 784 -> 11 with background class): HDMI boxes
+./nncore cam search          # the last list: digit, centre, box size, margin
 ./nncore cam stop            # feed off; run/mnist/selftest refuse to run while it is on
 ./nncore cam reinit          # sensor reset + configuration
 ```
@@ -424,7 +426,7 @@ On the board:
 | Offset | Name | Access | Description |
 |---|---|---|---|
 | 0x000 | ID | RO | `0x43414D31` ("CAM1") |
-| 0x004 | CTRL | RW | bit0 FEED (frames → nn_core, 0 after reset), bit1 MANUAL levels, bit2 RAW (HDMI camera image linear), bit3 CENTER (shift the image so its centre of mass is at (14, 14) ± 0.5, where MNIST digits have it), bit8 REINIT (write 1), bit9 HDMI_REINIT (write 1: ADV7513 setup again); a write clears CONFLICT |
+| 0x004 | CTRL | RW | bit0 FEED (frames → nn_core, 0 after reset), bit1 MANUAL levels, bit2 RAW (HDMI camera image linear), bit3 CENTER (shift the image so its centre of mass is at (14, 14) ± 0.5, where MNIST digits have it), bit7 SEARCH (whole-image search instead of the window, FEED ignored), bit8 REINIT (write 1), bit9 HDMI_REINIT (write 1: ADV7513 setup again); a write clears CONFLICT |
 | 0x008 | STATUS | RO | bit0 I²C init done, bit1 chip ID = `0x1801`, bit2 NACK, bit3 I²C busy, bit4 PIXCLK heartbeat, bit5 FVAL, bit6 640×480, bit7 frame in flight, bit8 CONFLICT (nn_core ran other inferences around a camera run), bit9 MISMATCH (core is not 784 inputs / Q8.8), bit10 ADV7513 set up, bit11 ADV7513 ID `0x7511`, bit12 ADV7513 NACK, bit13 HPD, bit14 monitor sense, bit15 video heartbeat (frames / 32) |
 | 0x00C | CHIP_ID | RO | sensor `CHIP_VERSION` |
 | 0x010 | I2C | W / R | W: [31] read, [23:16] register, [15:0] value; R: [15:0] value read, [16] NACK, [31] busy |
@@ -444,6 +446,13 @@ On the board:
 | 0x068 | GRAB | RW | bit 0 FREEZE: keep the next complete frame in the HDMI preview buffer (320x240, (R+G+G+B)/16, 10 bit); bit 1 FROZEN (RO) |
 | 0x06C | FB_ADDR | RW | word `y*320 + x`: a write starts reading words FB_ADDR .. +2 of the preview buffer |
 | 0x070 | FB_DATA | RO | bit 31 READY; word FB_ADDR in [9:0], +1 in [19:10], +2 in [29:20] |
+| 0x074 | SEARCH_SEQ | RO | whole-image searches finished (CTRL bit7 SEARCH, `hw/cam/rtl/cam_search.vhd`) |
+| 0x078 | SEARCH_INFO | RO | [5:0] detections, bit8 BUSY, bit9 MISMATCH (core is not 784 → 11, Q8.8), [31:16] windows through the network |
+| 0x07C | SEARCH_CYCLES | RO | clk cycles of the last search |
+| 0x080 | SEARCH_MARGIN | RW | smallest margin best − second best of a detection, Q8.8 (default 384 = 1.5) |
+| 0x084 | DET_INDEX | RW | [4:0] entry of the list (32) for DET_A / DET_B |
+| 0x088 | DET_A | RO | bit31 valid, [30:28] level (block 24/16/8/4/2 px), [27:24] digit, [21:11] centre y, [10:0] centre x (box 20 blocks) |
+| 0x08C | DET_B | RO | [16:0] margin, Q8.8 |
 | 0x400 + 4w | IMAGE[w] | RO | w = 0…195: pixels 4w…4w+3 in bytes 0…3, row-major 28×28, 0 = paper … 255 = ink; w = 196…200: scores, output 2k in bits 15…0 and 2k+1 in bits 31…16 (Q8.8, signed); w = 201: [31] valid, [29:25] dy, [24:20] dx (signed CENTER shift), [16] nn_core buffer, [15:0] argmax |
 
 `make cam-sim` (`hw/cam/sim/run_sim.sh`, Questa FSE or GHDL) runs `cam_test_tb` (I²C config,

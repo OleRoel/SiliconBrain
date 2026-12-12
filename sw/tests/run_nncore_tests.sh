@@ -93,6 +93,11 @@ if [ "$n_in" = 784 ]; then
     check "cam grab"        "grab: 320x240 frame (2x2 quads of 640x480, 10 bit) to $tmp/grab.pgm, values 43 .. 1000" "$BIN" cam grab "$tmp/grab.pgm"
     check "cam grab file"   "P5 320 240 1023 153616" sh -c "head -c 16 '$tmp/grab.pgm' | tr '\\n' ' '; wc -c < '$tmp/grab.pgm'"
     check "cam grab bad"    "usage: nncore cam grab" "$BIN" cam grab
+    check "cam search"      "search off, margin 1.50" "$BIN" cam search
+    check "cam search none" "no search finished yet" "$BIN" cam search
+    check "cam search margin" "search off, margin 2.50" "$BIN" cam search margin 2.5
+    check "cam search on 10" "the search needs 784 -> 11" "$BIN" cam search on
+    check "cam search bad"  "usage: nncore cam search" "$BIN" cam search foo
     awk 'BEGIN { printf "0"; for (i = 0; i < 784; i++) printf ",0"; printf "\n" }' > "$tmp/blank.csv"
     awk 'BEGIN { printf "0"; for (i = 0; i < 784; i++) printf ",%d", ((i == 404 || i == 405 || i == 406 || i == 432 || i == 433 || i == 434) ? 255 : 0); printf "\n" }' > "$tmp/speck.csv"
     check "cam watch blank = no digit" "no-digit" env NNCORE_CAM_CSV="$tmp/blank.csv" NNCORE_CAM_CTRL=0x18 "$BIN" cam watch -n 1 --no-image

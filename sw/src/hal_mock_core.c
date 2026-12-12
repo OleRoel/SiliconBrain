@@ -34,6 +34,7 @@ typedef struct {
     uint16_t gain[784];       /* flat-field gains, Q3.13 */
     uint32_t flat_idx, cal_pend, min_margin, digits;
     uint32_t nn_cycles;       /* CYCLES of the last camera inference */
+    uint32_t s_margin, det_idx; /* search registers (the mock runs no search: SEARCH_SEQ stays 0) */
     uint32_t grab, held, fb_addr; /* GRAB: preview buffer frozen on the next frame */
     uint16_t *fb;             /* preview buffer, CAM_FB_W x CAM_FB_H quads (allocated by the first grab) */
     int vignette;             /* $NNCORE_CAM_VIGNETTE: darken the corners like a lens */
@@ -332,6 +333,7 @@ static struct nn_hal *cam_model_open(void)
     m->min_digit = CAM_MIN_DIGIT_DEFAULT | CAM_MIN_CONTRAST_DEFAULT << 8;
     for (int i = 0; i < 784; i++) m->gain[i] = CAM_FLAT_ONE;
     m->min_margin = CAM_MIN_MARGIN_DEFAULT;
+    m->s_margin = CAM_SEARCH_MARGIN_DEFAULT;
     m->vignette = getenv("NNCORE_CAM_VIGNETTE") != NULL;
     m->bright = getenv("NNCORE_CAM_BRIGHT") ? atof(getenv("NNCORE_CAM_BRIGHT")) : 0;
     const char *gf = getenv("NNCORE_CAM_GAINS"); /* tests: gains after "power-up", as 'cam flatfield save' writes them */
@@ -395,6 +397,8 @@ static uint32_t cam_read(cam_model *m, uint32_t off)
     case CAM_REG_NN_CYCLES:  return m->nn_cycles;
     case CAM_REG_GRAB:       return m->grab | (m->grab && m->held ? CAM_GRAB_FROZEN : 0u);
     case CAM_REG_FB_ADDR:    return m->fb_addr;
+    case CAM_REG_SEARCH_MARGIN: return m->s_margin;
+    case CAM_REG_DET_INDEX:  return m->det_idx;
     case CAM_REG_FB_DATA: {
         uint32_t w = CAM_FB_READY;
         for (unsigned k = 0; k < 3; k++) {
@@ -451,6 +455,8 @@ static void cam_write(cam_model *m, uint32_t off, uint32_t v)
         if (!m->grab) m->held = 0;
         break;
     case CAM_REG_FB_ADDR:   m->fb_addr = v & 0x1FFFFu; break;
+    case CAM_REG_SEARCH_MARGIN: m->s_margin = v & 0xFFFFu; break;
+    case CAM_REG_DET_INDEX: m->det_idx = v & 0xFu; break;
     case CAM_REG_FLAT_GAIN:
         if (m->flat_idx < 784 && !m->cal_pend) m->gain[m->flat_idx] = (uint16_t)v;
         m->flat_idx = (m->flat_idx + 1) & 0x3FFu;

@@ -40,7 +40,7 @@ scp "$QNET" "$BOARD:$DEST/network.qnet"
 scp "$GOLDEN" "$BOARD:$DEST/golden.txt"
 # A running camera feed (e.g. from the previous deploy) owns nn_core; the tests refuse to
 # run then, so stop it first (no-op error on images without cam_0).
-ssh "$BOARD" "cd $DEST && { sudo ./nncore cam stop >/dev/null 2>&1 || true; } && sudo ./nncore info && sudo ./nncore selftest golden.txt"
+ssh "$BOARD" "cd $DEST && { sudo ./nncore cam search off >/dev/null 2>&1; sudo ./nncore cam stop >/dev/null 2>&1 || true; } && sudo ./nncore info && sudo ./nncore selftest golden.txt"
 MNIST_CSV=${MNIST_CSV-$ROOT/data/mnist_test.csv}
 if [ -n "$MNIST_CSV" ] && [ -f "$MNIST_CSV" ] && grep -q "^inputs 784$" "$GOLDEN"; then
   scp "$MNIST_CSV" "$BOARD:$DEST/mnist_test.csv"
