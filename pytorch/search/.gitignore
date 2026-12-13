@@ -9,6 +9,10 @@ runs/*
 !runs/real32.pt
 !runs/real32.log
 !runs/hw_evalL_real32.txt
+!runs/realc8_32.onnx
+!runs/realc8_32.pt
+!runs/realc8_32.log
+!runs/hw_evalL_realc8_32.txt
 grabs/train17/*
 !grabs/train17/s01.pgm
 !grabs/train17/s21.pgm
