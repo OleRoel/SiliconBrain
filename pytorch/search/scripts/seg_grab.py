@@ -26,6 +26,18 @@ def segment(pgm):
         if len(p) < 30 or max(y1 - y0, x1 - x0) < 8 or y1 - y0 > 200 or x1 - x0 > 200: continue
         if x0 == 0 or y0 == 0 or x1 == 320 or y1 == 240: continue          # Papierkante / Tisch
         boxes.append((x0 * 2, y0 * 2, x1 * 2, y1 * 2))
+    merged = True                                            # abgesetzte Teile (Dach der 5) zusammenfassen
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                ov = min(a[2], b[2]) - max(a[0], b[0])
+                gap = max(a[1], b[1]) - min(a[3], b[3])
+                if ov > 0.5 * min(a[2] - a[0], b[2] - b[0]) and gap < 16:
+                    boxes[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    del boxes[j]; merged = True; break
+            if merged: break
     boxes.sort(key=lambda b: (b[1] + b[3]) / 2)
     rows, cur = [], []
     for b in boxes:

@@ -1,4 +1,4 @@
-# Tracked: scripts, the real camera sheets, the glyphs from the 1/7 sheet and the network on the board.
+# Tracked: scripts, the real camera sheets, the real glyphs and the network on the board.
 # EMNIST letters: download from NIST into data/ (see README.md)
 data/emnist-*
 frames/
@@ -13,11 +13,34 @@ runs/*
 !runs/realc8_32.pt
 !runs/realc8_32.log
 !runs/hw_evalL_realc8_32.txt
+!runs/realbal8.onnx
+!runs/realbal8.pt
+!runs/realbal8.log
+!runs/hw_evalL_realbal8.txt
 grabs/train17/*
 !grabs/train17/s01.pgm
 !grabs/train17/s21.pgm
 !grabs/train17/s22.pgm
 !grabs/train17/s29.pgm
 !grabs/train17/s30.pgm
+grabs/train14/*
+!grabs/train14/s01.pgm
+!grabs/train14/s02.pgm
+!grabs/train14/s03.pgm
+!grabs/train14/s04.pgm
+!grabs/train14/s07.pgm
+!grabs/train14/s11.pgm
+!grabs/train14/s12.pgm
+!grabs/train14/s13.pgm
+!grabs/train14/s14.pgm
+!grabs/train14/s15.pgm
+!grabs/train14/s16.pgm
+!grabs/train14/s17.pgm
+!grabs/train14/s20.pgm
+!grabs/train14/s21.pgm
+!grabs/train14/s24.pgm
+!grabs/train14/s27.pgm
+!grabs/train14/s28.pgm
+!grabs/train14/s30.pgm
 scripts/*.bak*
 scripts/search_lib_v1.py
