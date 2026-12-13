@@ -11,7 +11,7 @@
 --   level 2: B =  8,  4x4 quads,  80 x 60 blocks, sum >> 4
 --   level 3: B =  4,  2x2 quads, 160 x 120 blocks, sum >> 2
 --   level 4: B =  2,  the quads, 320 x 240
--- (pytorch/out/search/scripts/hw_model.py, level(), is the bit-exact model.)
+-- (pytorch/search/scripts/hw_model.py, level(), is the bit-exact model.)
 --
 -- Per level a row of column accumulators (one per block column): the quads of
 -- a block row are summed in h, at the last quad of a block that sum goes into

@@ -1,0 +1,32 @@
+real32.pt: Stufen (24, 16, 8, 4, 2), 4209 Fenster
+
+Echte Blaetter: Hardware-Modell (Gleitkomma-Suche)
+  r001 7    1/1 +0 (1/1 +0)  [591/4209 Fenster gerechnet]  eine 7, mittig, mittelgross
+  r002 38   2/2 +0 (2/2 +0)  [562/4209 Fenster gerechnet]  3 und 8, klein, am linken Rand
+  r003 -    0/0 +3 (0/0 +3)  [1435/4209 Fenster gerechnet]  leeres Blatt mit Kritzelei
+  r004 5    1/1 +2 (1/1 +2)  [1148/4209 Fenster gerechnet]  5 und Kritzelei, klein
+  r005 249  3/3 +0 (3/3 +1)  [823/4209 Fenster gerechnet]  2, 4 und 9 nebeneinander, mittelgross
+  r006 -    0/0 +7 (0/0 +7)  [1593/4209 Fenster gerechnet]  ein Wort, Buchstaben
+  r007 1    1/1 +1 (1/1 +4)  [886/4209 Fenster gerechnet]  eine grosse 1, fuellt fast das Bild
+  r008 6    1/1 +0 (1/1 +0)  [563/4209 Fenster gerechnet]  eine 6 ueber den rechten Rand
+  r009 3    1/1 +0 (0/1 +3)  [931/4209 Fenster gerechnet]  eine grosse 3, Haelfte wird als 2 erkannt (Board 2026-12-10)
+  r010 31415926535897932384 19/20 +1 (19/20 +1)  [2387/4209 Fenster gerechnet]  Pi-Blatt: 20 Ziffern in 4 dichten Reihen, Komma (Board 2026-12-11)
+  r011 6    1/1 +6 (1/1 +6)  [1587/4209 Fenster gerechnet]  Hallo-Blatt mit a x y c z und einer 6 (z ~ 2 mehrdeutig) (Board 2026-12-12)
+  r012 777121749191171771 18/18 +0 (18/18 +0)  [2261/4209 Fenster gerechnet]  1/7-Blatt: 18 Ziffern, europaeische 1en (lange Fahne) und 7en mit Querstrich (Board 2026-12-12)
+  r013 11177177717771117117771 23/23 +0 (23/23 +0)  [2525/4209 Fenster gerechnet]  Test-Blatt 1/7, kleiner: 23 Ziffern, nicht im Training (Board 2026-12-12)
+  Vorsprung 1.5: 71/72 richtig, 20 Fehlalarme  (Gleitkomma 70/72, 27)
+
+300 Szenen ohne Ablenker (22 s), gerechnete Fenster 727 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 88.3 %, falsch 1.3 %, Fehlalarme/Szene 0.06
+
+300 Szenen mit Ablenker (29 s), gerechnete Fenster 1097 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 87.7 %, falsch 2.3 %, Fehlalarme/Szene 0.40
+
+300 Szenen Ziffernreihen (63 s), gerechnete Fenster 2627 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 66.6 %, falsch 1.4 %, Fehlalarme/Szene 0.29
+
+300 Szenen mit vielen Buchstaben (35 s), gerechnete Fenster 1342 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 88.3 %, falsch 2.5 %, Fehlalarme/Szene 0.53
+
+300 Szenen Reihen mit Buchstaben (65 s), gerechnete Fenster 2673 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 78.6 %, falsch 1.8 %, Fehlalarme/Szene 1.40

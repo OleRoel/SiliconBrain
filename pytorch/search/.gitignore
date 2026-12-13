@@ -1,0 +1,19 @@
+# Tracked: scripts, the real camera sheets, the glyphs from the 1/7 sheet and the network on the board.
+# EMNIST letters: download from NIST into data/ (see README.md)
+data/emnist-*
+frames/
+png*/
+grabs/grab1.pgm
+runs/*
+!runs/real32.onnx
+!runs/real32.pt
+!runs/real32.log
+!runs/hw_evalL_real32.txt
+grabs/train17/*
+!grabs/train17/s01.pgm
+!grabs/train17/s21.pgm
+!grabs/train17/s22.pgm
+!grabs/train17/s29.pgm
+!grabs/train17/s30.pgm
+scripts/*.bak*
+scripts/search_lib_v1.py

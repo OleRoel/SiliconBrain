@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 Ole Roel
 -- SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 -- d5m_levels + cam_search + the real Clash nn_core of the search network,
--- bit-exact against pytorch/out/search/scripts/hw_model.py (its main() writes
+-- bit-exact against pytorch/search/scripts/hw_model.py (its main() writes
 -- the files of DIR from a grabbed frame):
 --   quads.txt   the 320 x 240 quads, one per line
 --   levels.txt  "level address value" of all five levels

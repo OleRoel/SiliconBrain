@@ -3,7 +3,7 @@
 -- Whole-image digit search (CTRL.SEARCH): every window of the five-level
 -- pyramid of d5m_levels goes through nn_core (an 11-output network, output 10
 -- = background); the windows that show a digit are merged into a list of at
--- most MAX_DETS detections. pytorch/out/search/scripts/hw_model.py is the
+-- most MAX_DETS detections. pytorch/search/scripts/hw_model.py is the
 -- bit-exact model (search order, arithmetic, merging).
 --
 -- Windows: 28 x 28 blocks of a level, origins (in blocks) off + i * stride,

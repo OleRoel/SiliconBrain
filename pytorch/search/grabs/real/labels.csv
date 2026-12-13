@@ -1,0 +1,13 @@
+r001;7;eine 7, mittig, mittelgross
+r002;38;3 und 8, klein, am linken Rand
+r003;;leeres Blatt mit Kritzelei
+r004;5;5 und Kritzelei, klein
+r005;249;2, 4 und 9 nebeneinander, mittelgross
+r006;;ein Wort, Buchstaben
+r007;1;eine grosse 1, fuellt fast das Bild
+r008;6;eine 6 ueber den rechten Rand
+r009;3;eine grosse 3, Haelfte wird als 2 erkannt (Board 2026-12-10)
+r010;31415926535897932384;Pi-Blatt: 20 Ziffern in 4 dichten Reihen, Komma (Board 2026-12-11)
+r011;6;Hallo-Blatt mit a x y c z und einer 6 (z ~ 2 mehrdeutig) (Board 2026-12-12)
+r012;777121749191171771;1/7-Blatt: 18 Ziffern, europaeische 1en (lange Fahne) und 7en mit Querstrich (Board 2026-12-12)
+r013;11177177717771117117771;Test-Blatt 1/7, kleiner: 23 Ziffern, nicht im Training (Board 2026-12-12)

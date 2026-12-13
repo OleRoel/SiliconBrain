@@ -1,0 +1,41 @@
+# search – whole-image digit search (PC side)
+
+Training and bit-exact model for the camera digit search (`hw/cam/rtl/cam_search.vhd`):
+28 x 28 windows over a five-level block pyramid of the 640 x 480 frame, an 11-class CNN
+(digits + background) in `nn_core`, online merge into 32 detection slots.
+
+```sh
+cd pytorch
+# train (the network on the board: real32)
+uv run python search/scripts/train_search.py --scenes 15000 --pad --stride 16:2,8:4,4:4,2:5,24:2 \
+    --levels 24,16,8,4,2 --distract --hard 20 --lmax 460 --channels 16,32 \
+    --rows 0.4 --letter-rows 0.5 --more-letters --real search/data/real17.npz --real-p 0.1 \
+    --out search/runs/real32
+# evaluate with the integer hardware model: real sheets + synthetic scenes
+CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/real32.pt --margins 384 --rows --letters
+# expected values for the testbench (hw/cam/tb/cam_search_tb.vhd)
+uv run python search/scripts/hw_model.py search/runs/real32.pt search/grabs/real/r010.pgm OUTDIR
+```
+
+Build the core from the repository root with
+`make bitstream CORE=stream ONNX=pytorch/search/runs/real32.onnx STREAM_ARGS="--pe 8,32,11 --simd 9,8,1"`.
+
+| Path | Content |
+|---|---|
+| `scripts/search_lib.py` | synthetic scenes: MNIST digits, dense digit rows, letters/symbols/scribbles as background, European 1s/7s (`SEARCH_EURO`), real digits (`set_real`) |
+| `scripts/train_search.py` | window sampling and training, ONNX export |
+| `scripts/hw_model.py`, `hw_eval.py` | integer model of `d5m_levels` + `cam_search` and its evaluation |
+| `scripts/eval_search.py`, `eval_real.py`, `detect_frames.py` | float search, real sheets, boxes on frames |
+| `scripts/grab_one.sh` | take a camera grab on the board and label it (`labels.csv`) |
+| `scripts/seg_grab.py`, `real_glyphs.py` | find the digits of a labelled sheet and cut them out as 28 x 28 glyphs |
+| `grabs/real/` | real camera sheets r001..r013 (320 x 240 quads, 10 bit) and `labels.csv`; r012 is training data, r013 a held-out 1/7 test sheet |
+| `grabs/train17/` | grabs of the 1/7 sheet at other positions (with r012 the source of `data/real17.npz`) |
+| `data/real17.npz` | 108 real digits (1/7 sheet), from `real_glyphs.py` |
+| `runs/real32.*` | the network on the board (hash 0x9c70afbb) with training log and evaluation |
+
+Not tracked: the EMNIST letters (`data/emnist-letters-*-idx*-ubyte.gz`, from NIST), the camera
+MNIST set `build/cam_data/camera_train.csv` (see docs/STATUS.md), MNIST in `data/` (repository root)
+and older runs.
+
+`real17.npz` is rebuilt with system Python (PIL) from `pytorch/search`:
+`python3 scripts/real_glyphs.py data/real17.npz 777121749191171771 grabs/real/r012.pgm grabs/train17/s{01,21,22,29,30}.pgm`
