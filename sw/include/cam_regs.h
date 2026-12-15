@@ -62,17 +62,17 @@
 #define CAM_FB_H           240u   /* each (R + G + G + B) / 16, 10 bit */
 /* whole-image search (CTRL.SEARCH, hw/cam/rtl/cam_search.vhd; core 784 -> 11, output 10 = background) */
 #define CAM_REG_SEARCH_SEQ    0x074u /* RO  searches finished; the list changes with it */
-#define CAM_REG_SEARCH_INFO   0x078u /* RO  [5:0] detections, [8] BUSY, [9] MISMATCH, [31:16] windows through the network */
+#define CAM_REG_SEARCH_INFO   0x078u /* RO  [6:0] detections, [8] BUSY, [9] MISMATCH, [31:16] windows through the network */
 #define CAM_REG_SEARCH_CYCLES 0x07Cu /* RO  clk cycles of that search */
 #define CAM_REG_SEARCH_MARGIN 0x080u /* RW  [15:0] smallest margin of a detection, Q8.8 (default 384) */
-#define CAM_REG_DET_INDEX     0x084u /* RW  [4:0] list entry for DET_A / DET_B */
+#define CAM_REG_DET_INDEX     0x084u /* RW  [5:0] list entry for DET_A / DET_B */
 #define CAM_REG_DET_A         0x088u /* RO  [31] valid, [30:28] level, [27:24] digit, [21:11] cy, [10:0] cx */
 #define CAM_REG_DET_B         0x08Cu /* RO  [16:0] margin, Q8.8 */
-#define CAM_SEARCH_N(i)       ((i) & 0x3Fu)
+#define CAM_SEARCH_N(i)       ((i) & 0x7Fu)
 #define CAM_SEARCH_BUSY       (1u << 8)
 #define CAM_SEARCH_MISMATCH   (1u << 9)
 #define CAM_SEARCH_RUN(i)     ((i) >> 16)
-#define CAM_SEARCH_MAX_DETS   32u
+#define CAM_SEARCH_MAX_DETS   48u
 #define CAM_SEARCH_MARGIN_DEFAULT 384u
 #define CAM_DET_VALID         (1u << 31)
 #define CAM_DET_LEVEL(a)      (((a) >> 28) & 7u)

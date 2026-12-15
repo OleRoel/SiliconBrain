@@ -26,14 +26,23 @@
 --     bank, nn_cycles, frame period) goes to the video side: hold registers
 --     + toggle
 --   * the search list (srch_dets, N_BOX x [29] valid, [28:25] digit, [24:22] level,
---     [21:11] cy, [10:0] cx) goes along with the display state; each valid
---     entry is drawn as a 2-pixel box of 20 blocks around its centre with its
---     digit (font x2) in the top left corner, green
+--     [21:11] cy, [10:0] cx) goes along with the display state: half a publish
+--     period before each toggle it is copied, one entry per cycle, into the
+--     bank of a dual-clock RAM (2 x 64 words) that the video side does not
+--     show (hold_dbank names the bank, the video side reports the bank it
+--     shows back through a synchroniser); each valid entry is drawn as a
+--     2-pixel box around its centre (half size by level) with its digit
+--     (font x2) in the top left corner, green
 -- vclk domain (25.2 MHz): the display state is taken over at the start of
 -- vertical blanking, the scores and the result of the shown bank are read in
 -- the first blanking line; in the fourth the info values are computed (a
 -- 30-step division p / c, then three 30-step binary-to-decimal conversions,
--- ~130 cycles) and formatted (fmt_time, fmt_count); then each pixel takes six
+-- ~130 cycles) and formatted (fmt_time, fmt_count); in the horizontal blanking
+-- of every line the search list is read from the RAM and the boxes that cross
+-- the next line go into N_SLOT slots (outline span or edge columns, digit cell;
+-- lowest entries first, more boxes on one line than slots are not drawn), so
+-- the pixel test compares against N_SLOT slots instead of N_BOX entries;
+-- then each pixel takes six
 -- cycles:
 --   A geometry + RAM addresses  B font, bars  C RAM data  D multiply
 --   E clamp  F composition -> registered outputs.
@@ -60,7 +69,8 @@ entity hdmi_preview is
         WIN          : positive := 448;
         BLOCK_LOG2   : positive := 4;      -- d5m_gray28 block size
         PUBLISH_LOG2 : positive := 16;
-        N_BOX        : positive := 32      -- search boxes (cam_search MAX_DETS)
+        N_BOX        : positive := 48;     -- search boxes (cam_search MAX_DETS, at most 64)
+        N_SLOT       : positive := 16      -- search boxes drawn on one line
     );
     port(
         clk       : in  std_logic;
@@ -138,16 +148,34 @@ architecture rtl of hdmi_preview is
     signal hold_feed : std_logic := '0';
     signal hold_flat : std_logic := '0';
     signal hold_srch : std_logic := '0';
-    signal hold_dets : std_logic_vector(N_BOX * 30 - 1 downto 0) := (others => '0');
+    -- search list: the entries, a dual-clock RAM of two banks, the copy into it
+    type det_in_t is array (0 to N_BOX - 1) of std_logic_vector(29 downto 0);
+    signal det_in    : det_in_t;
+    type det_ram_t is array (0 to 127) of std_logic_vector(29 downto 0);
+    signal det_ram   : det_ram_t := (others => (others => '0'));
+    signal dw_on     : std_logic := '0';
+    signal dw_e      : natural range 0 to 63 := 0;
+    signal dw_bank   : std_logic := '0';
+    signal hold_dbank : std_logic := '0';
+    signal shown_s   : std_logic_vector(2 downto 0) := (others => '0');
     signal p_srch    : std_logic := '0';
-    signal p_dets    : std_logic_vector(N_BOX * 30 - 1 downto 0) := (others => '0');
+    signal p_dbank   : std_logic := '0';
     signal a_srch    : std_logic := '0';
-    type sd_nat_t is array (0 to N_BOX - 1) of natural range 0 to 2047;
-    type sd_dig_t is array (0 to N_BOX - 1) of natural range 0 to 9;
-    signal a_sv      : std_logic_vector(N_BOX - 1 downto 0) := (others => '0');
-    signal a_scx, a_scy : sd_nat_t := (others => 0);
-    signal a_sh      : sd_nat_t := (others => 0);   -- half box size
-    signal a_sdig    : sd_dig_t := (others => 0);
+    signal a_dbank   : std_logic := '0';
+    signal sd_ra     : unsigned(6 downto 0) := (others => '0');
+    signal sd_q      : std_logic_vector(29 downto 0) := (others => '0');
+    -- search boxes crossing the current line: outline from xl to xr (the whole
+    -- span on its top and bottom rows, else the two columns at either end),
+    -- digit cell from lx (lbl: the line crosses it, in glyph row gy)
+    subtype sx_t is integer range -256 to 2303;
+    type sl_x_t is array (0 to N_SLOT - 1) of sx_t;
+    type sl_dig_t is array (0 to N_SLOT - 1) of natural range 0 to 9;
+    type sl_gy_t is array (0 to N_SLOT - 1) of natural range 0 to 6;
+    signal sl_v, sl_full, sl_lbl : std_logic_vector(N_SLOT - 1 downto 0) := (others => '0');
+    signal sl_xl, sl_xr, sl_lx : sl_x_t := (others => 0);
+    signal sl_dig    : sl_dig_t := (others => 0);
+    signal sl_gy     : sl_gy_t := (others => 0);
+    signal sl_n      : natural range 0 to N_SLOT := 0;
     signal p_flat    : std_logic := '0';
     signal a_flat    : std_logic := '0';
     type gram_t is array (0 to 783) of unsigned(15 downto 0);
@@ -271,6 +299,10 @@ architecture rtl of hdmi_preview is
         if c then return '1'; else return '0'; end if;
     end function;
 begin
+    assert N_BOX <= 64 report "hdmi_preview: N_BOX at most 64" severity failure;
+    assert N_BOX + 2 <= H_TOTAL - H_ACTIVE report "hdmi_preview: search list longer than the blanking" severity failure;
+    assert PUBLISH_LOG2 >= 8 report "hdmi_preview: PUBLISH_LOG2 too small for the list copy" severity failure;
+
     -- ======================== clk domain ========================
 
     levels : process(clk)
@@ -367,7 +399,6 @@ begin
                 hold_feed <= feed;
                 hold_flat <= flat;
                 hold_srch <= srch_on;
-                hold_dets <= srch_dets;
                 hold_bank <= res_front;
                 pub_tgl   <= not pub_tgl;
             end if;
@@ -385,6 +416,21 @@ begin
                 end if;
             end if;
 
+            -- search list: copy into the bank not shown, half a period before the toggle
+            shown_s <= shown_s(1 downto 0) & a_dbank;
+            if pub_cnt = 2 ** (PUBLISH_LOG2 - 1) then
+                dw_on   <= '1';
+                dw_e    <= 0;
+                dw_bank <= not shown_s(2);
+            elsif dw_on = '1' then
+                if dw_e = N_BOX - 1 then
+                    dw_on      <= '0';
+                    hold_dbank <= dw_bank;
+                else
+                    dw_e <= dw_e + 1;
+                end if;
+            end if;
+
             vf_s <= vf_s(1 downto 0) & vf_tgl;
             if rst = '1' then
                 vf_cnt <= (others => '0');
@@ -395,9 +441,16 @@ begin
     end process;
     vframes <= vf_cnt;
 
+    det_split : for e in 0 to N_BOX - 1 generate
+        det_in(e) <= srch_dets(30 * e + 29 downto 30 * e);
+    end generate;
+
     res_wr : process(clk)
     begin
         if rising_edge(clk) then
+            if dw_on = '1' then
+                det_ram(to_integer(dw_bank & to_unsigned(dw_e, 6))) <= det_in(dw_e);
+            end if;
             if res_we = '1' then
                 res_ram(to_integer(res_wa)) <= res_wd;
             end if;
@@ -416,6 +469,7 @@ begin
     begin
         if rising_edge(vclk) then
             res_q <= res_ram(to_integer(res_raddr));
+            sd_q  <= det_ram(to_integer(sd_ra));
             gq00  <= gram_00(ga00);
             gq10  <= gram_10(ga10);
             gq01  <= gram_01(ga01);
@@ -447,7 +501,11 @@ begin
         variable ich    : natural range 0 to 15;
         variable icol   : natural range 0 to 11;
         variable bcd    : bcd_t;
-        variable sdx, sdy, slx, sly : integer range -4096 to 4095;
+        variable ny       : natural range 0 to V_TOTAL - 1;
+        variable e_cx, e_cy : natural range 0 to 2047;
+        variable e_sh     : natural range 0 to 240;
+        variable e_dy     : integer range -2047 to 2047;
+        variable e_ly     : integer range -2047 to 2303;
     begin
         if rising_edge(vclk) then
             vrst_s <= vrst_s(1 downto 0) & rst;
@@ -460,7 +518,7 @@ begin
                 p_feed <= hold_feed;
                 p_flat <= hold_flat;
                 p_srch <= hold_srch;
-                p_dets <= hold_dets;
+                p_dbank <= hold_dbank;
                 p_bank <= hold_bank;
                 p_cyc  <= hold_cyc;
                 p_per  <= hold_per;
@@ -485,19 +543,7 @@ begin
                 a_feed <= p_feed;
                 a_flat <= p_flat;
                 a_srch <= p_srch;
-                for e in 0 to N_BOX - 1 loop
-                    a_sv(e)   <= p_dets(30 * e + 29);
-                    a_sdig(e) <= to_integer(unsigned(p_dets(30 * e + 28 downto 30 * e + 25))) mod 10;
-                    a_scy(e)  <= to_integer(unsigned(p_dets(30 * e + 21 downto 30 * e + 11)));
-                    a_scx(e)  <= to_integer(unsigned(p_dets(30 * e + 10 downto 30 * e)));
-                    case to_integer(unsigned(p_dets(30 * e + 24 downto 30 * e + 22))) is
-                        when 0      => a_sh(e) <= 240;
-                        when 1      => a_sh(e) <= 160;
-                        when 2      => a_sh(e) <= 80;
-                        when 3      => a_sh(e) <= 40;
-                        when others => a_sh(e) <= 20;
-                    end case;
-                end loop;
+                a_dbank <= p_dbank;
                 a_bank <= p_bank;
                 a_cyc  <= p_cyc;
                 a_per  <= p_per;
@@ -633,6 +679,49 @@ begin
                 info_val(2) <= fmt_count(d_n, a_cyc = 0 or a_per = 0);
             end if;
 
+            -- Search boxes of the next line, in the horizontal blanking: entry i is
+            -- addressed at H_ACTIVE - 1 + i and taken at H_ACTIVE + 1 + i
+            if hcnt >= H_ACTIVE - 1 and hcnt < H_ACTIVE - 1 + N_BOX then
+                sd_ra <= a_dbank & to_unsigned(hcnt - (H_ACTIVE - 1), 6);
+            end if;
+            if vcnt = V_TOTAL - 1 then
+                ny := 0;
+            else
+                ny := vcnt + 1;
+            end if;
+            if hcnt = H_ACTIVE then
+                sl_v <= (others => '0');
+                sl_n <= 0;
+            elsif hcnt > H_ACTIVE and hcnt <= H_ACTIVE + N_BOX then
+                e_cy := to_integer(unsigned(sd_q(21 downto 11)));
+                e_cx := to_integer(unsigned(sd_q(10 downto 0)));
+                case to_integer(unsigned(sd_q(24 downto 22))) is
+                    when 0      => e_sh := 240;
+                    when 1      => e_sh := 160;
+                    when 2      => e_sh := 80;
+                    when 3      => e_sh := 40;
+                    when others => e_sh := 20;
+                end case;
+                e_dy := ny - e_cy;
+                e_ly := ny - (e_cy - e_sh + 4);
+                if a_srch = '1' and sd_q(29) = '1' and abs e_dy <= e_sh and sl_n < N_SLOT then
+                    sl_v(sl_n)    <= '1';
+                    sl_full(sl_n) <= b(abs e_dy >= e_sh - 1);
+                    sl_xl(sl_n)   <= e_cx - e_sh;
+                    sl_xr(sl_n)   <= e_cx + e_sh;
+                    sl_lx(sl_n)   <= e_cx - e_sh + 4;
+                    sl_dig(sl_n)  <= to_integer(unsigned(sd_q(28 downto 25))) mod 10;
+                    if e_ly >= 0 and e_ly < 14 then
+                        sl_lbl(sl_n) <= '1';
+                        sl_gy(sl_n)  <= e_ly / 2;
+                    else
+                        sl_lbl(sl_n) <= '0';
+                        sl_gy(sl_n)  <= 0;
+                    end if;
+                    sl_n <= sl_n + 1;
+                end if;
+            end if;
+
             -- A: geometry of pixel (hcnt, vcnt), RAM addresses
             x := hcnt;
             y := vcnt;
@@ -649,20 +738,17 @@ begin
             s1.sg    <= 0;
             s1.sgx   <= 0;
             s1.sgy   <= 0;
-            for e in N_BOX - 1 downto 0 loop
-                if a_srch = '1' and a_sv(e) = '1' then
-                    sdx := abs (x - a_scx(e));
-                    sdy := abs (y - a_scy(e));
-                    if sdx <= a_sh(e) and sdy <= a_sh(e) and (sdx >= a_sh(e) - 1 or sdy >= a_sh(e) - 1) then
+            for j in N_SLOT - 1 downto 0 loop
+                if sl_v(j) = '1' then
+                    if x >= sl_xl(j) and x <= sl_xr(j)
+                       and (sl_full(j) = '1' or x <= sl_xl(j) + 1 or x >= sl_xr(j) - 1) then
                         s1.sedge <= '1';
                     end if;
-                    slx := x - (a_scx(e) - a_sh(e) + 4);
-                    sly := y - (a_scy(e) - a_sh(e) + 4);
-                    if slx >= 0 and slx < 10 and sly >= 0 and sly < 14 then
+                    if sl_lbl(j) = '1' and x >= sl_lx(j) and x < sl_lx(j) + 10 then
                         s1.slbl <= '1';
-                        s1.sg   <= a_sdig(e);
-                        s1.sgx  <= slx / 2;
-                        s1.sgy  <= sly / 2;
+                        s1.sg   <= sl_dig(j);
+                        s1.sgx  <= (x - sl_lx(j)) / 2;
+                        s1.sgy  <= sl_gy(j);
                     end if;
                 end if;
             end loop;

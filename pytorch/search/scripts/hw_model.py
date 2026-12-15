@@ -45,7 +45,7 @@ MIN_CONTRAST = 256
 CENTER_H = int(os.environ.get("CENTER_H", "8"))
 CENTER_F = int(os.environ.get("CENTER_F", "4"))
 MIN_RANGE = 16
-MAX_DETS = 32
+MAX_DETS = 48
 import os
 PREFER_LARGE = os.environ.get("PREFER_LARGE", "1") == "1"  # Konflikt: groesserer Kasten bevorzugt (LARGE_MODE)
 NORM = np.array([(256 * (10000 * v + 25245) + 1262250) // 2524500 for v in range(256)], np.int64)

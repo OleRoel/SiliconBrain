@@ -62,10 +62,16 @@ def main():
     ap.add_argument("--rows", action="store_true", help="auch Szenen mit dicht stehenden Ziffernreihen")
     ap.add_argument("--letters", action="store_true",
                     help="auch Szenen mit vielen Buchstaben und Reihen mit Buchstaben")
+    ap.add_argument("--stride", default="",
+                    help="Schritte der Suche abweichend vom Training, z. B. 2:4,4:3 (Stufe B:Bloecke)")
     a = ap.parse_args()
     margins = [int(m) for m in a.margins.split(",")]
     model, cfg = load_model(a.model)
+    if a.stride:
+        cfg = {**cfg, "stride": {**dict(cfg.get("stride") or {}),
+                                 **{int(k): int(v) for k, v in (t.split(":") for t in a.stride.split(","))}}}
     search_lib.configure(**cfg)
+    print(f"Schritte {search_lib.STRIDE}")
     qops = fixed.quantize_ops(float_ops(hw_net(model)), FRAC)
 
     # NORM == to_fixed(scale_pixels(v)): die Normierung der Hardware ist die des Trainings

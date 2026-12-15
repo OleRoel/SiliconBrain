@@ -111,11 +111,11 @@
 --   Whole-image search (CTRL.SEARCH, cam_search; needs an nn_core with 784 inputs and
 --   11 outputs, output 10 = background; FEED is then ignored):
 --   0x074 SEARCH_SEQ    RO  searches finished; the list below changes with it
---   0x078 SEARCH_INFO   RO  [4:0] detections, [8] BUSY, [9] MISMATCH (core is not
+--   0x078 SEARCH_INFO   RO  [6:0] detections, [8] BUSY, [9] MISMATCH (core is not
 --                           784 -> 11, Q8.8), [31:16] windows of that search through the network
 --   0x07C SEARCH_CYCLES RO  clk cycles of that search
 --   0x080 SEARCH_MARGIN RW  [15:0] smallest margin of a detection (Q8.8, default 384 = 1.5)
---   0x084 DET_INDEX     RW  [3:0] entry of the list for DET_A / DET_B
+--   0x084 DET_INDEX     RW  [5:0] entry of the list (SEARCH_DETS) for DET_A / DET_B
 --   0x088 DET_A         RO  [31] valid, [30:28] level (block size 24, 16, 8, 4, 2 px),
 --                           [27:24] digit, [21:11] centre y, [10:0] centre x (camera px;
 --                           box size 20 * block size)
@@ -252,7 +252,7 @@ architecture rtl of cam_nn is
     signal f_busy      : std_logic;
     signal f_mismatch  : std_logic;
     -- whole-image search
-    constant SEARCH_DETS : positive := 32;   -- cam_search list slots = HDMI boxes
+    constant SEARCH_DETS : positive := 48;   -- cam_search list slots = HDMI boxes
     signal search      : std_logic := '0';
     signal s_sel       : std_logic := '0';   -- the search owns the nn_core master
     signal s_feed      : std_logic;
@@ -261,7 +261,7 @@ architecture rtl of cam_nn is
     signal s_didx      : natural range 0 to SEARCH_DETS - 1 := 0;
     signal s_busy, s_mismatch : std_logic;
     signal s_seq, s_cycles : unsigned(31 downto 0);
-    signal s_ndets     : unsigned(5 downto 0);
+    signal s_ndets     : unsigned(6 downto 0);
     signal s_nrun      : unsigned(15 downto 0);
     signal s_deta, s_detb : std_logic_vector(31 downto 0);
     signal s_dets      : std_logic_vector(SEARCH_DETS * 30 - 1 downto 0);
@@ -755,7 +755,7 @@ begin
                         when 23 => min_margin <= unsigned(avs_writedata(15 downto 0));
                         when 26 => grab <= avs_writedata(0);
                         when 32 => s_margin <= unsigned(avs_writedata(15 downto 0));
-                        when 33 => s_didx <= to_integer(unsigned(avs_writedata(4 downto 0)));
+                        when 33 => s_didx <= to_integer(unsigned(avs_writedata(5 downto 0)));
                         when 27 => if hb_pend = '0' then   -- ignored while a read is under way
                                        hb_addr <= unsigned(avs_writedata(16 downto 0));
                                        hb_req  <= not hb_req;
@@ -833,13 +833,13 @@ begin
                     when 28 => rd_reg(29 downto 0) <= hb_data;
                                rd_reg(31) <= not hb_pend;
                     when 29 => rd_reg <= std_logic_vector(s_seq);
-                    when 30 => rd_reg(5 downto 0) <= std_logic_vector(s_ndets);
+                    when 30 => rd_reg(6 downto 0) <= std_logic_vector(s_ndets);
                                rd_reg(8) <= s_busy;
                                rd_reg(9) <= s_mismatch;
                                rd_reg(31 downto 16) <= std_logic_vector(s_nrun);
                     when 31 => rd_reg <= std_logic_vector(s_cycles);
                     when 32 => rd_reg(15 downto 0) <= std_logic_vector(s_margin);
-                    when 33 => rd_reg(4 downto 0) <= std_logic_vector(to_unsigned(s_didx, 5));
+                    when 33 => rd_reg(5 downto 0) <= std_logic_vector(to_unsigned(s_didx, 6));
                     when 34 => rd_reg <= s_deta;
                     when 35 => rd_reg <= s_detb;
                     when 22 => rd_reg(15 downto 0) <= std_logic_vector(g_rdata);

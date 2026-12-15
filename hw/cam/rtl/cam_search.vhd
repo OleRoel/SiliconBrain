@@ -54,7 +54,7 @@ entity cam_search is
         MIN_CONTRAST : natural := 256;      -- of 1023
         MIN_RANGE    : natural := 16;
         CENTER_H     : natural := 8;        -- 0: no centre check
-        MAX_DETS     : positive := 32
+        MAX_DETS     : positive := 48          -- at most 64 (DET_INDEX, 6 bits)
     );
     port(
         clk          : in  std_logic;
@@ -80,7 +80,7 @@ entity cam_search is
         busy         : out std_logic;
         mismatch     : out std_logic;
         seq          : out unsigned(31 downto 0);   -- searches finished
-        n_dets       : out unsigned(5 downto 0);
+        n_dets       : out unsigned(6 downto 0);
         n_run        : out unsigned(15 downto 0);   -- windows through the network
         cycles       : out unsigned(31 downto 0);   -- clk cycles of the last search
         det_idx      : in  natural range 0 to MAX_DETS - 1;
@@ -293,7 +293,7 @@ architecture rtl of cam_search is
     signal mfree        : boolean := false;
     signal mweak        : unsigned(16 downto 0) := (others => '0');
     signal seq_r        : unsigned(31 downto 0) := (others => '0');
-    signal npub         : unsigned(5 downto 0) := (others => '0');
+    signal npub         : unsigned(6 downto 0) := (others => '0');
     signal nrun_pub     : unsigned(15 downto 0) := (others => '0');
     signal cyc_pub      : unsigned(31 downto 0) := (others => '0');
     signal dbg_v        : std_logic := '0';
@@ -845,7 +845,7 @@ begin
                         for e in 0 to MAX_DETS - 1 loop
                             if dets(e).v = '1' then nv := nv + 1; end if;
                         end loop;
-                        npub     <= to_unsigned(nv, 6);
+                        npub     <= to_unsigned(nv, 7);
                         nrun_pub <= n_win_run;
                         cyc_pub  <= t_cycles;
                         seq_r    <= seq_r + 1;

@@ -456,7 +456,7 @@ static void cam_write(cam_model *m, uint32_t off, uint32_t v)
         break;
     case CAM_REG_FB_ADDR:   m->fb_addr = v & 0x1FFFFu; break;
     case CAM_REG_SEARCH_MARGIN: m->s_margin = v & 0xFFFFu; break;
-    case CAM_REG_DET_INDEX: m->det_idx = v & 0xFu; break;
+    case CAM_REG_DET_INDEX: m->det_idx = v & 0x3Fu; break;
     case CAM_REG_FLAT_GAIN:
         if (m->flat_idx < 784 && !m->cal_pend) m->gain[m->flat_idx] = (uint16_t)v;
         m->flat_idx = (m->flat_idx + 1) & 0x3FFu;

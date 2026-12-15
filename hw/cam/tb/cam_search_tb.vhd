@@ -61,9 +61,9 @@ architecture sim of cam_search_tb is
     signal lfsr          : unsigned(15 downto 0) := x"ACE1";
     signal busy, mismatch : std_logic;
     signal seq, cycles   : unsigned(31 downto 0);
-    signal n_dets        : unsigned(5 downto 0);
+    signal n_dets        : unsigned(6 downto 0);
     signal n_run         : unsigned(15 downto 0);
-    signal det_idx       : natural range 0 to 31 := 0;
+    signal det_idx       : natural range 0 to 47 := 0;
     signal det_a, det_b  : std_logic_vector(31 downto 0);
     signal dbg_valid     : std_logic;
     signal dbg_arg       : unsigned(3 downto 0);

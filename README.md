@@ -447,10 +447,10 @@ On the board:
 | 0x06C | FB_ADDR | RW | word `y*320 + x`: a write starts reading words FB_ADDR .. +2 of the preview buffer |
 | 0x070 | FB_DATA | RO | bit 31 READY; word FB_ADDR in [9:0], +1 in [19:10], +2 in [29:20] |
 | 0x074 | SEARCH_SEQ | RO | whole-image searches finished (CTRL bit7 SEARCH, `hw/cam/rtl/cam_search.vhd`) |
-| 0x078 | SEARCH_INFO | RO | [5:0] detections, bit8 BUSY, bit9 MISMATCH (core is not 784 → 11, Q8.8), [31:16] windows through the network |
+| 0x078 | SEARCH_INFO | RO | [6:0] detections, bit8 BUSY, bit9 MISMATCH (core is not 784 → 11, Q8.8), [31:16] windows through the network |
 | 0x07C | SEARCH_CYCLES | RO | clk cycles of the last search |
 | 0x080 | SEARCH_MARGIN | RW | smallest margin best − second best of a detection, Q8.8 (default 384 = 1.5) |
-| 0x084 | DET_INDEX | RW | [4:0] entry of the list (32) for DET_A / DET_B |
+| 0x084 | DET_INDEX | RW | [5:0] entry of the list (48) for DET_A / DET_B |
 | 0x088 | DET_A | RO | bit31 valid, [30:28] level (block 24/16/8/4/2 px), [27:24] digit, [21:11] centre y, [10:0] centre x (box 20 blocks) |
 | 0x08C | DET_B | RO | [16:0] margin, Q8.8 |
 | 0x400 + 4w | IMAGE[w] | RO | w = 0…195: pixels 4w…4w+3 in bytes 0…3, row-major 28×28, 0 = paper … 255 = ink; w = 196…200: scores, output 2k in bits 15…0 and 2k+1 in bits 31…16 (Q8.8, signed); w = 201: [31] valid, [29:25] dy, [24:20] dx (signed CENTER shift), [16] nn_core buffer, [15:0] argmax |

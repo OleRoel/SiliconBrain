@@ -2,7 +2,8 @@
 
 Training and bit-exact model for the camera digit search (`hw/cam/rtl/cam_search.vhd`):
 28 x 28 windows over a five-level block pyramid of the 640 x 480 frame, an 11-class CNN
-(digits + background) in `nn_core`, online merge into 32 detection slots.
+(digits + background) in `nn_core`, online merge into 48 detection slots (`MAX_DETS`; the HDMI preview draws up to 16
+boxes per line).
 
 ```sh
 cd pytorch
@@ -15,6 +16,7 @@ uv run python search/scripts/train_search.py --scenes 15000 --pad --stride 16:2,
 # the hardware form: a fixed depthwise 3 x 3 (the integer basis, no multipliers) + a 1 x 1
 uv run python search/scripts/export_dct_sep.py search/runs/realdct8.pt search/runs/realdct8_sep.onnx
 # evaluate with the integer hardware model: real sheets + synthetic scenes
+# (--stride=2:4,4:3 tries a finer grid on some levels without retraining)
 CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/realdct8.pt --margins 384 --rows --letters
 # expected values for the testbench (hw/cam/tb/cam_search_tb.vhd)
 uv run python search/scripts/hw_model.py search/runs/realdct8.pt search/grabs/real/r010.pgm OUTDIR
