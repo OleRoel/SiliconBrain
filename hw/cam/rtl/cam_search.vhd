@@ -184,7 +184,7 @@ architecture rtl of cam_search is
     signal ob_we        : std_logic := '0';
     signal ob_wa        : natural range 0 to NW - 1 := 0;
     signal ob_wd        : std_logic_vector(31 downto 0) := (others => '0');
-    signal ob_ra        : natural range 0 to NW - 1 := 0;
+    signal ob_ra        : natural range 0 to NW - 1;   -- C: the word ob_q holds next cycle
     signal ob_q         : std_logic_vector(31 downto 0) := (others => '0');
 
     -- window parameters per bank
@@ -254,7 +254,7 @@ architecture rtl of cam_search is
     signal b4_ve, b4_vo : unsigned(7 downto 0) := (others => '0');
 
     -- stage C
-    type c_state_t is (C_IDLE, C_CHK, C_WAIT, C_WR0, C_WR, C_POLL, C_START, C_OUT, C_EVAL,
+    type c_state_t is (C_IDLE, C_CHK, C_WAIT, C_WR0, C_WR1, C_WR, C_POLL, C_START, C_OUT, C_EVAL,
                        C_MERGE, C_MERGE2, C_NEXT, C_FINAL, C_PUBLISH);
     signal c_st         : c_state_t := C_IDLE;
     signal m_addr       : std_logic_vector(13 downto 0) := (others => '0');
@@ -319,6 +319,14 @@ begin
             wb_q <= wb(wb_ra);
         end if;
     end process;
+
+    -- C's read address, one word ahead of the write on the bus: the next word when that write
+    -- is taken in this cycle (back-to-back writes), else the one after the write
+    ob_ra <= 0 when c_st = C_WR0 else
+             1 when c_st = C_WR1 else
+             cw + 2 when m_write = '1' and avm_waitrequest = '0' and cw < NW - 2 else
+             cw + 1 when cw < NW - 1 else
+             NW - 1;
 
     ob_ram : process(clk)
     begin
@@ -668,7 +676,6 @@ begin
                     when C_WAIT =>
                         if ob_full = '1' and c_taken = '0' then
                             cw      <= 0;
-                            ob_ra   <= 0;
                             cur_par <= par_ob;
                             c_st    <= C_WR0;
                         elsif a_done = '1' and a_st = A_IDLE and go_a = '0' and full = "00"
@@ -677,19 +684,21 @@ begin
                         end if;
 
                     when C_WR0 =>                           -- ob_q <= ob(0)
+                        c_st <= C_WR1;
+
+                    when C_WR1 =>                           -- the first write; ob_q <= ob(1)
+                        wr_cmd(16#3000#, ob_q);
                         c_st <= C_WR;
 
-                    when C_WR =>                            -- 392 INPUT_PACKED writes, 2 cycles each
-                        if m_write = '0' then
-                            wr_cmd(16#3000# + 4 * cw, ob_q);
-                            if cw < NW - 1 then ob_ra <= cw + 1; end if;
-                        elsif avm_waitrequest = '0' then
-                            m_write <= '0';
+                    when C_WR =>                            -- 392 INPUT_PACKED writes, one per cycle:
+                        if avm_waitrequest = '0' then       -- ob_q holds word cw + 1 (ob_ra)
                             if cw = NW - 1 then
+                                m_write <= '0';
                                 c_taken <= '1';
                                 rd_cmd(16#08#);             -- STATUS
                                 c_st    <= C_POLL;
                             else
+                                wr_cmd(16#3000# + 4 * (cw + 1), ob_q);
                                 cw <= cw + 1;
                             end if;
                         end if;

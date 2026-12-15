@@ -127,7 +127,15 @@ def golden_forward_ops(ops, x: np.ndarray, frac: int, chunk: int = 500, shape=(1
                 x = np.pad(x, ((0, 0), (0, 0), (p, p), (p, p)))
             k = w.shape[2]
             win = np.lib.stride_tricks.sliding_window_view(x, (k, k), axis=(2, 3))  # N C H' W' k k
-            acc = np.einsum("nchwij,ocij->nohw", win, w) + (b << frac)[None, :, None, None]
+            g = x.shape[1] // w.shape[1]  # groups (ONNX group): channel o reads group o // (O / g)
+            if g == 1:
+                acc = np.einsum("nchwij,ocij->nohw", win, w)
+            else:
+                o, cg = w.shape[0], w.shape[1]
+                win = win.reshape(len(x), g, cg, *win.shape[2:])                       # N G C/G H' W' k k
+                acc = np.einsum("ngchwij,gocij->ngohw", win, w.reshape(g, o // g, cg, k, k))
+                acc = acc.reshape(len(x), o, *acc.shape[3:])
+            acc = acc + (b << frac)[None, :, None, None]
             x = activate_fixed(np.clip(acc >> frac, -32768, 32767), act, frac)
         elif kind == "pool":
             k = op[1]

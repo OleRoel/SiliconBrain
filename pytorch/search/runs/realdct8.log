@@ -1,0 +1,32 @@
+Variante {'pad': True, 'center': False, 'stride': {16: 2, 8: 4, 4: 4, 2: 5, 24: 2}, 'levels': [24, 16, 8, 4, 2], 'distract': True}, 4209 Fenster pro Bild
+15000 Szenen: 834813 Fenster (130613 Ziffern, 704200 Hintergrund) + 20000 Kamerabilder, 274 s
+  epoch  1: loss 0.1781, val Ziffern 82.71%, Hintergrund 98.27%  (312s)
+  epoch  2: loss 0.1227, val Ziffern 84.76%, Hintergrund 98.71%  (332s)
+  epoch  3: loss 0.1092, val Ziffern 85.85%, Hintergrund 98.69%  (351s)
+  epoch  4: loss 0.1021, val Ziffern 85.32%, Hintergrund 98.78%  (371s)
+  epoch  5: loss 0.0974, val Ziffern 85.47%, Hintergrund 98.80%  (391s)
+  epoch  6: loss 0.0939, val Ziffern 87.58%, Hintergrund 98.45%  (411s)
+  epoch  7: loss 0.0911, val Ziffern 87.87%, Hintergrund 98.43%  (431s)
+  epoch  8: loss 0.0886, val Ziffern 88.43%, Hintergrund 98.55%  (451s)
+  epoch  9: loss 0.0866, val Ziffern 89.08%, Hintergrund 98.43%  (470s)
+  epoch 10: loss 0.0849, val Ziffern 88.26%, Hintergrund 98.53%  (491s)
+  epoch 11: loss 0.0837, val Ziffern 87.14%, Hintergrund 98.80%  (514s)
+  epoch 12: loss 0.0830, val Ziffern 87.90%, Hintergrund 98.69%  (537s)
+W1214 19:06:37.002000 54558 torch/onnx/_internal/exporter/_registration.py:107] torchvision is not installed. Skipping torchvision::nms
+W1214 19:06:37.003000 54558 torch/onnx/_internal/exporter/_registration.py:107] torchvision is not installed. Skipping torchvision::roi_align
+W1214 19:06:37.003000 54558 torch/onnx/_internal/exporter/_registration.py:107] torchvision is not installed. Skipping torchvision::roi_pool
+W1214 19:06:37.003000 54558 torch/onnx/_internal/exporter/_registration.py:107] torchvision is not installed. Skipping torchvision::deform_conv2d
+Q8.8 camera_test (echte Kamera, 1000): 96.50% richtig, 2.20% als Hintergrund
+Q8.8 val-Fenster: Ziffern 88.14%, Hintergrund 98.65%
+[torch.onnx] Obtain model graph for `Net([...]` with `torch.export.export(..., strict=False)`...
+[torch.onnx] Obtain model graph for `Net([...]` with `torch.export.export(..., strict=False)`... ✅
+[torch.onnx] Run decompositions...
+[torch.onnx] Run decompositions... ✅
+[torch.onnx] Translate the graph into ONNX...
+[torch.onnx] Translate the graph into ONNX... ✅
+[torch.onnx] Optimize the ONNX graph...
+[torch.onnx] Optimize the ONNX graph... ✅
+Wrote search/runs/realdct8.onnx (opset 20, 58346 bytes): Reshape -> Conv -> Relu -> MaxPool -> Conv -> Relu -> MaxPool -> Reshape -> Gemm
+onnxruntime vs. PyTorch on 256 samples: max |diff| 5.72e-06, argmax equal
+-> search/runs/realdct8.pt, search/runs/realdct8.onnx
+exit 0

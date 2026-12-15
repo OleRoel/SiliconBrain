@@ -6,20 +6,24 @@ Training and bit-exact model for the camera digit search (`hw/cam/rtl/cam_search
 
 ```sh
 cd pytorch
-# train (the network on the board: realbal8, [8,32] channels, 1292 cycles per window)
+# train (the network on the board: realdct8, [8,32] channels, the second convolution as 3 of
+# the 9 DCT basis images per kernel, 864 cycles per window)
 uv run python search/scripts/train_search.py --scenes 15000 --pad --stride 16:2,8:4,4:4,2:5,24:2 \
-    --levels 24,16,8,4,2 --distract --hard 20 --lmax 460 --channels 8,32 \
+    --levels 24,16,8,4,2 --distract --hard 20 --lmax 460 --channels 8,32 --dct1 3 \
     --rows 0.4 --letter-rows 0.5 --more-letters --real search/data/real_bal.npz --real-p 0.15 \
-    --out search/runs/realbal8
+    --out search/runs/realdct8
+# the hardware form: a fixed depthwise 3 x 3 (the integer basis, no multipliers) + a 1 x 1
+uv run python search/scripts/export_dct_sep.py search/runs/realdct8.pt search/runs/realdct8_sep.onnx
 # evaluate with the integer hardware model: real sheets + synthetic scenes
-CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/realbal8.pt --margins 384 --rows --letters
+CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/realdct8.pt --margins 384 --rows --letters
 # expected values for the testbench (hw/cam/tb/cam_search_tb.vhd)
-uv run python search/scripts/hw_model.py search/runs/realbal8.pt search/grabs/real/r010.pgm OUTDIR
+uv run python search/scripts/hw_model.py search/runs/realdct8.pt search/grabs/real/r010.pgm OUTDIR
 ```
 
 Build the core from the repository root with
-`make bitstream CORE=stream ONNX=pytorch/search/runs/realbal8.onnx STREAM_ARGS="--pe 8,32,11 --simd 9,8,1"`
-(160 DSP blocks; a full sheet of ~2400 windows takes ~33 ms, so every camera frame is searched).
+`make bitstream CORE=stream ONNX=pytorch/search/runs/realdct8_sep.onnx STREAM_ARGS="--pe 8,24,32,11 --simd 9,9,4,2"`
+(fixfold >= 0.2 for the grouped layer; 104 DSP blocks; a full sheet of ~2700 windows takes
+~25 ms, so every camera frame is searched).
 
 | Path | Content |
 |---|---|
@@ -34,7 +38,9 @@ Build the core from the repository root with
 | `grabs/train14/` | grabs of the all-digits sheet r014 at other positions (source of `data/real14.npz`) |
 | `data/real17.npz`, `real14.npz` | 108 real digits (1/7 sheet) and 342 (all-digits sheet), from `real_glyphs.py` |
 | `data/real_bal.npz` | training set: `real17` three times plus `real14`, so that both sheets weigh about the same |
-| `runs/realbal8.*` | the network on the board ([8,32], hash 0xb0e98159) with training log and evaluation (margins 1.0/1.5/2.0) |
+| `scripts/export_dct_sep.py` | ONNX export of a `--dct1` network as depthwise 3 x 3 (fixed basis) + 1 x 1 |
+| `runs/realdct8.*` | the network on the board ([8,32] with DCT, hash 0x5d9b7079 of `realdct8_sep.onnx`) with training log and evaluation (margin 1.5): real sheets 105/107 with 20 false alarms |
+| `runs/realbal8.*` | the previous [8,32] network (hash 0xb0e98159, 1292 cycles, 162 DSP blocks; 104/107, 25 false alarms) |
 | `runs/realc8_32.*` | the previous [8,32] network (hash 0xa2759678; only the 1/7 sheet: 99/107 real digits vs 104/107) |
 | `runs/real32.*` | the previous [16,32] network (hash 0x9c70afbb, 2253 cycles: a full sheet takes ~56 ms) |
 

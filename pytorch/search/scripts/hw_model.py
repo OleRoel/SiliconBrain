@@ -180,7 +180,7 @@ def main():
        dets.txt (Ziffer Stufe cx cy Vorsprung, in Platzreihenfolge)"""
     import argparse
     from eval_search import FRAC, q_forward
-    from train_search import load_model
+    from train_search import hw_net, load_model
     from mnist_mlp import fixed
     from mnist_mlp.train import float_ops
     ap = argparse.ArgumentParser()
@@ -192,7 +192,7 @@ def main():
     a = ap.parse_args()
     model, cfg = load_model(a.model)
     search_lib.configure(**cfg)
-    qops = fixed.quantize_ops(float_ops(model), FRAC)
+    qops = fixed.quantize_ops(float_ops(hw_net(model)), FRAC)
     d = a.pgm.read_bytes()
     q = np.frombuffer(d, ">u2", offset=len(d) - 2 * QW * QH).reshape(QH, QW).astype(np.int64)
     a.out.mkdir(parents=True, exist_ok=True)

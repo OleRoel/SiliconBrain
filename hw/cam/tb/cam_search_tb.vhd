@@ -21,7 +21,8 @@ entity cam_search_tb is
     generic(
         DIR       : string  := "tb_r008";
         MARGIN    : natural := 384;
-        THRESHOLD : natural := 96
+        THRESHOLD : natural := 96;
+        WAITRQ    : natural := 0        -- > 0: pseudo-random waitrequest on about 1 in WAITRQ cycles
     );
 end entity cam_search_tb;
 
@@ -56,6 +57,8 @@ architecture sim of cam_search_tb is
     signal avm_read, avm_write : std_logic;
     signal avm_writedata, nn_rdata : std_logic_vector(31 downto 0);
     signal avm_rdv       : std_logic := '0';
+    signal wrq           : std_logic := '0';
+    signal lfsr          : unsigned(15 downto 0) := x"ACE1";
     signal busy, mismatch : std_logic;
     signal seq, cycles   : unsigned(31 downto 0);
     signal n_dets        : unsigned(5 downto 0);
@@ -84,7 +87,7 @@ begin
                  lv_lvl => s_lvl, lv_y => s_y, lv_x => s_x, lv_data => rd_data,
                  avm_address => avm_address, avm_read => avm_read, avm_write => avm_write,
                  avm_writedata => avm_writedata, avm_readdata => nn_rdata,
-                 avm_waitrequest => '0', avm_readdatavalid => avm_rdv,
+                 avm_waitrequest => wrq, avm_readdatavalid => avm_rdv,
                  busy => busy, mismatch => mismatch, seq => seq, n_dets => n_dets,
                  n_run => n_run, cycles => cycles, det_idx => det_idx, det_a => det_a,
                  det_b => det_b, dets_flat => open, dbg_valid => dbg_valid, dbg_arg => dbg_arg,
@@ -92,13 +95,23 @@ begin
 
     core : entity work.nn_core
         port map(clk => clk, reset => rst, avs_address => avm_address(13 downto 2),
-                 avs_read => avm_read, avs_write => avm_write, avs_writedata => avm_writedata,
+                 avs_read => avm_read and not wrq, avs_write => avm_write and not wrq,
+                 avs_writedata => avm_writedata,
                  avs_readdata => nn_rdata);
+
+    -- waitrequest as an interconnect may give it: the master holds its command meanwhile
+    wrq_gen : process(clk)
+    begin
+        if rising_edge(clk) then
+            lfsr <= lfsr(14 downto 0) & (lfsr(15) xor lfsr(13) xor lfsr(12) xor lfsr(10));
+        end if;
+    end process;
+    wrq <= '1' when WAITRQ > 0 and to_integer(lfsr(7 downto 0)) mod WAITRQ = 0 else '0';
 
     rdv : process(clk)
     begin
         if rising_edge(clk) then
-            avm_rdv <= avm_read;
+            avm_rdv <= avm_read and not wrq;
         end if;
     end process;
 

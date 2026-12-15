@@ -18,7 +18,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hw_model  # noqa: E402
 import search_lib  # noqa: E402
-from train_search import load_model  # noqa: E402
+from train_search import hw_net, load_model  # noqa: E402
 from eval_search import FRAC, detect, match, q_forward  # noqa: E402
 from eval_real import REAL, score  # noqa: E402
 
@@ -66,7 +66,7 @@ def main():
     margins = [int(m) for m in a.margins.split(",")]
     model, cfg = load_model(a.model)
     search_lib.configure(**cfg)
-    qops = fixed.quantize_ops(float_ops(model), FRAC)
+    qops = fixed.quantize_ops(float_ops(hw_net(model)), FRAC)
 
     # NORM == to_fixed(scale_pixels(v)): die Normierung der Hardware ist die des Trainings
     v = np.arange(256)

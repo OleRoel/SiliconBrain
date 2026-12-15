@@ -46,8 +46,9 @@ def float_ops(model: CNN):
     for i, m in enumerate(mods):
         acted = i + 1 < len(mods) and isinstance(mods[i + 1], (nn.ReLU, nn.LeakyReLU, nn.Sigmoid, nn.Tanh))
         if isinstance(m, (nn.Conv2d, nn.Linear)):
+            b = m.bias.detach().double().numpy() if m.bias is not None else np.zeros(m.weight.shape[0])
             ops.append(("conv" if isinstance(m, nn.Conv2d) else "dense", m.weight.detach().double().numpy(),
-                        m.bias.detach().double().numpy(), model.act if acted else "none"))
+                        b, model.act if acted else "none"))
             if isinstance(m, nn.Conv2d) and m.padding != (0, 0):
                 ops[-1] += (m.padding[0],)  # square padding (fixed.golden_forward_ops)
         elif isinstance(m, nn.MaxPool2d):

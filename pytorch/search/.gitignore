@@ -17,6 +17,11 @@ runs/*
 !runs/realbal8.pt
 !runs/realbal8.log
 !runs/hw_evalL_realbal8.txt
+!runs/realdct8.onnx
+!runs/realdct8.pt
+!runs/realdct8.log
+!runs/realdct8_sep.onnx
+!runs/hw_evalL_realdct8.txt
 grabs/train17/*
 !grabs/train17/s01.pgm
 !grabs/train17/s21.pgm

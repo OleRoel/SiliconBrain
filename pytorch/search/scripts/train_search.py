@@ -228,6 +228,54 @@ def main():
     print(f"-> {a.out.with_suffix('.pt')}, {a.out.with_suffix('.onnx')}")
 
 
+class Separable(nn.Module):
+    """Die Hardware-Form eines Netzes mit DCT-parametrisierter zweiter Faltung (--dct1 K): conv0 ->
+    ReLU -> pool -> depthwise 3x3 (group c1) mit den ganzzahligen Basismustern P_k (0 / +-1) ->
+    1x1-Faltung c1*K -> c2 mit den Koeffizienten c_k * s_k (b_k = s_k * P_k) -> ReLU -> pool -> dense.
+    So erzeugt fixfold fuer die Basismuster keine Multiplizierer (export_dct_sep.py)."""
+
+    def __init__(self, c1, c2, k, n_out):
+        super().__init__()
+        self.act = "relu"
+        self.sizes = [784, n_out]
+        self.arch = f"c{c1}k3-relu-pool2-dw{c1}x{k}k3-c{c2}k1-relu-pool2-{c2 * 25}-{n_out}"
+        self.net = nn.Sequential(
+            nn.Unflatten(1, (1, 28, 28)),
+            nn.Conv2d(1, c1, 3), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(c1, c1 * k, 3, groups=c1, bias=False),
+            nn.Conv2d(c1 * k, c2, 1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Flatten(), nn.Linear(c2 * 25, n_out))
+
+    def forward(self, x):
+        return self.net(x)
+
+
+def separable(model):
+    """Net mit dct1 > 0 -> Separable mit denselben Gewichten (float gleich bis auf Rundung)."""
+    k = model.dct1
+    conv = model.net[4]
+    basis = conv.parametrizations.weight[0].basis.double()             # [K, 3, 3]
+    coef = conv.parametrizations.weight.original.detach().double()    # [c2, c1, K]
+    s = basis.abs().amax(dim=(1, 2))
+    P = torch.round(basis / s[:, None, None])
+    assert torch.allclose(P * s[:, None, None], basis), "Basis nicht ganzzahlig"
+    c2, c1 = coef.shape[:2]
+    m = Separable(c1, c2, k, model.net[-1].out_features)
+    conv0, dw, pw, lin = m.net[1], m.net[4], m.net[5], m.net[9]
+    with torch.no_grad():
+        conv0.weight.copy_(model.net[1].weight); conv0.bias.copy_(model.net[1].bias)
+        dw.weight.copy_(P.float().repeat(c1, 1, 1).unsqueeze(1))       # [c1*K, 1, 3, 3], o = ch*K + k
+        pw.weight.copy_((coef * s[None, None, :]).reshape(c2, c1 * k, 1, 1).float())
+        pw.bias.copy_(conv.bias)
+        lin.weight.copy_(model.net[-1].weight); lin.bias.copy_(model.net[-1].bias)
+    return m.eval()
+
+
+def hw_net(model):
+    """Das Netz so, wie fixfold es in Hardware rechnet (fuer float_ops / das Hardware-Modell)."""
+    return separable(model) if model.dct1 else model
+
+
 def load_model(path):
     """-> (Net, cfg) aus einer .pt von train_search (auch der erste Lauf: nur Gewichte)."""
     ck = torch.load(path, map_location="cpu")

@@ -94,7 +94,7 @@ bounds there decide an update. The VHDL build and `make sim` compile the blocks 
 Clash needs: the source of the planned fixfold-blocks version is fetched into
 `build/fixfold-blocks` (`cabal get`). `FIXFOLD=DIR` (e.g. `../fixfold`, also in `local.mk`) uses a
 checkout instead: its generator and `clash/src`. `nn/tests/fixfold.sh` runs whichever is in use;
-`fixfold.version` says which (`fixfold-0.1.1.0 (Hackage)`, or `git describe` of the checkout).
+`fixfold.version` says which (`fixfold-0.2.0.0 (Hackage)`, or `git describe` of the checkout).
 Both give the same core for the adopted CNN (`make fixfold-check`) and the same VHDL.
 
 Training options go through `TRAIN_ARGS`, for example

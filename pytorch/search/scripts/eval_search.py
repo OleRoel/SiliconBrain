@@ -41,7 +41,8 @@ def q_forward(qops, xq):
     for op in qops:
         if op[0] == "conv":
             _, w, b, act = op[:4]
-            acc = F.conv2d(x, torch.from_numpy(w.astype(np.float64))) + torch.from_numpy((b << FRAC).astype(np.float64))[None, :, None, None]
+            acc = F.conv2d(x, torch.from_numpy(w.astype(np.float64)), groups=x.shape[1] // w.shape[1]) \
+                + torch.from_numpy((b << FRAC).astype(np.float64))[None, :, None, None]
             x = torch.clamp(torch.floor(acc / 2 ** FRAC), -32768, 32767)
             if act == "relu":
                 x = torch.clamp(x, min=0)
