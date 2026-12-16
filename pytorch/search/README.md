@@ -109,9 +109,11 @@ identical (76 grabs and 20 synthetic scenes, margins 0, 384, 640).
 | r010 (2,387 of 4,209 windows through the network) | time per sheet |
 |---|---|
 | Python (`hw_model.search`, PyTorch on all cores) | ~300-450 ms |
-| C, Ryzen 7 7840U, 1 thread | 72 ms (levels 0.9, windows 71, merge 0.02) |
-| C, 2 / 4 / 8 / 16 threads | 36 / 20 / 16 / 15 ms |
+| C, Ryzen 7 7840U, 1 thread | 56 ms (levels 0.4, windows 55, merge 0.01) |
+| C, 2 / 4 / 8 / 16 threads | 28 / 15.5 / 9.7 / 9.8 ms (8 cores: 16 threads gain nothing) |
 | FPGA (`cam_search` + `nn_core` at 100 MHz, testbench: 2,267,511 cycles) | 22.7 ms |
+
+Ryzen: the fastest of 40 runs of `search_cli` with nothing else running (2026-12-16).
 
 On the DE25-Nano (`make -C sw search-arm`, `search_cli` pinned with `taskset`, the fastest of 10
 runs; CPU 0-1 Cortex-A55, CPU 2-3 Cortex-A76):
@@ -127,7 +129,7 @@ runs; CPU 0-1 Cortex-A55, CPU 2-3 Cortex-A76):
 On a live grab of the same sheet (2,385 windows) the FPGA's list (`nncore cam search`, from the
 frame after the grab: 19 detections, `SEARCH_CYCLES` 22.7 ms) and `search_cli` on the board are
 identical: digits, positions, levels, slot order and margins. One A76 takes ~220 us per window
-(the Ryzen ~30 us); the levels cost 2.5-6 ms on the board, the merge under 0.1 ms.
+(the Ryzen ~23 us); the levels cost 2.5-6 ms on the board, the merge under 0.1 ms.
 
 Energy per sheet (r010, the extra power over idle times the time per sheet; 2026-12-16):
 
