@@ -57,3 +57,27 @@ python3 scripts/real_glyphs.py data/real14.npz 3145122378900659477 grabs/train14
 python3 -c "import numpy as np; a, b = np.load('data/real17.npz'), np.load('data/real14.npz'); \
   np.savez('data/real_bal.npz', x=np.concatenate([a['x']] * 3 + [b['x']]), y=np.concatenate([a['y']] * 3 + [b['y']]))"
 ```
+
+## Webcam, without the FPGA (`sw/webcam/`)
+
+The same search in software on a PC (later a Raspberry Pi) with a USB webcam: `hw_model.search`,
+bit-exact with `cam_search`. The frame becomes the D5M quads as q = R + 2 G + B of a 640 x 480
+crop (0..1020, about the 10 bit of (R + G + G + B) / 16); the per-window contrast stretch
+absorbs the rest of the difference between the cameras.
+
+```sh
+cd pytorch
+uv pip install opencv-python-headless     # not in pyproject: run with --no-sync
+uv run --no-sync python ../sw/webcam/webcam_search.py --list
+# one frame: boxes (PNG), quads (PGM as 'nncore cam grab') and detections to --out
+uv run --no-sync python ../sw/webcam/webcam_search.py --device C925e --size 1920x1080 --crop 725,0,800,600
+# web interface on http://127.0.0.1:8025/ (live boxes, crop by mouse, margin/threshold, focus);
+# the camera by name survives a USB reconnect (new /dev/videoN)
+uv run --no-sync python ../sw/webcam/webcam_server.py --device C925e
+```
+
+The digits should be about 80 px tall in the 640 x 480 crop: with a Logitech C925e on the ring
+light, a 800 x 600 crop of the 1920 x 1080 frame reads all 19 digits of a sheet (in some frames
+one 0 as 6, or one extra box on a 1), the 960 x 720 crop misses 2 of them. On a Ryzen 7 7840U a frame takes ~200 ms (PyTorch, about 1,800 of 4,209
+windows through the network), 4 frames/s. `--host 0.0.0.0` makes the page visible on the
+network (no login).
