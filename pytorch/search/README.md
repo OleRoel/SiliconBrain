@@ -128,3 +128,16 @@ On a live grab of the same sheet (2,385 windows) the FPGA's list (`nncore cam se
 frame after the grab: 19 detections, `SEARCH_CYCLES` 22.7 ms) and `search_cli` on the board are
 identical: digits, positions, levels, slot order and margins. One A76 takes ~220 us per window
 (the Ryzen ~30 us); the levels cost 2.5-6 ms on the board, the merge under 0.1 ms.
+
+Energy per sheet (r010, the extra power over idle times the time per sheet; 2026-12-16):
+
+| | time per sheet | extra power | energy per sheet | measured with |
+|---|---|---|---|---|
+| FPGA (searches every camera frame, 22.7 per second) | 22.7 ms | +0.03 .. +0.06 W | ~1-3 mJ | smart plug (Shelly Plug S, 0.1 W steps: at its limit) |
+| HPS, all 4 ARM cores | 170 ms | +0.49 W | ~80 mJ | smart plug |
+| Ryzen 7 7840U, 16 / 4 / 1 threads | 10 / 17 / 57 ms | +23.5 / +19.7 / +12.0 W | 240 / 330 / 680 mJ | the CPU package's energy counter (RAPL) |
+
+The board, camera and HDMI included, draws 3.9 W at the wall; the laptop's CPU package idles at
+4.2 W. The board's numbers include the power supply's losses, the laptop's only the CPU package:
+the comparison favours the laptop. The FPGA's figure needs a finer meter (a bench supply on the
+board's DC input) to be more than an estimate.
