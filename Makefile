@@ -378,7 +378,7 @@ race: $(RACE_C_DIR)/net.c
 
 # The whole-image digit search in C (sw/src/search.c) with fixfold's C target of the search
 # network: native search_cli + libsearch.so (sw/webcam), search-c-test against hw_model.py on
-# the real grabs. FIXFOLD=../fixfold until a fixfold release has FIXFOLD_STATE (else one thread).
+# the real grabs. fixfold >= 0.2.1 (FIXFOLD_STATE): the windows on all cores.
 SEARCH_ONNX  ?= pytorch/search/runs/realdct8_sep.onnx
 SEARCH_C_DIR := build/c-search
 $(SEARCH_C_DIR)/net.c: $(SEARCH_ONNX) FORCE

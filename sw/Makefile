@@ -33,7 +33,7 @@ NET_C_DIR ?= ../build/c-stream
 RACE_CFLAGS := -O3 -std=c11 -Wall -Wextra -Iinclude -I$(NET_C_DIR)
 RACE_SRC    := src/nnrace.c $(NET_C_DIR)/net.c
 
-# The search network: with a net.c whose buffers are FIXFOLD_STATE (fixfold after 0.2.0.0) the
+# The search network: with a net.c whose buffers are FIXFOLD_STATE (fixfold >= 0.2.1) the
 # windows run on all cores (OpenMP, thread-local buffers); an older net.c runs on one thread.
 SEARCH_C_DIR ?= ../build/c-search
 SEARCH_MT    := $(shell grep -qs FIXFOLD_STATE $(SEARCH_C_DIR)/net.c && echo 1)
@@ -72,7 +72,7 @@ $(BUILD)/nnrace-mock: $(RACE_SRC) $(NET_C_DIR)/net.h src/hal_mock_core.c $(HDRS)
 	$(CC) $(RACE_CFLAGS) -O2 -g -pthread -o $@ $(RACE_SRC) src/hal_mock_core.c -lm
 
 search: $(BUILD)/search_cli $(BUILD)/libsearch.so
-	@$(if $(SEARCH_MT),true,echo "search: $(SEARCH_C_DIR)/net.c has static buffers (fixfold <= 0.2.0.0): one thread")
+	@$(if $(SEARCH_MT),true,echo "search: $(SEARCH_C_DIR)/net.c has static buffers (fixfold < 0.2.1): one thread")
 
 $(BUILD)/search_cli: src/search_cli.c $(SEARCH_DEPS) | $(BUILD)
 	$(CC) $(SEARCH_CFLAGS) -o $@ src/search_cli.c $(SEARCH_SRC)

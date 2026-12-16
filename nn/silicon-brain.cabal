@@ -78,7 +78,7 @@ executable clash
     -- compile (Makefile, nn/tests/fixfold.sh --get-blocks)
     , fixfold-blocks >= 0.1.3 && < 0.2
   -- fixfold's generator (CORE=stream, unless FIXFOLD names a checkout): `cabal exec -- fixfold`
-  build-tool-depends: fixfold:fixfold >= 0.2 && < 0.3
+  build-tool-depends: fixfold:fixfold >= 0.2.1 && < 0.3
 
 -- ---------------------------------------------------------------------------
 -- Cycle-accurate simulation of the generated Clash design against the

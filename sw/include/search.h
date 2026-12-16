@@ -11,7 +11,7 @@
  * core), the candidates merged online into at most SEARCH_MAX_DETS detections.
  *
  * The windows run in parallel with OpenMP when built with -fopenmp and a net.c whose buffers are
- * thread-local (fixfold with FIXFOLD_STATE, built with -DFIXFOLD_STATE='static _Thread_local').
+ * thread-local (fixfold >= 0.2.1: FIXFOLD_STATE, built with -DFIXFOLD_STATE='static _Thread_local').
  * One search at a time per process (the level buffers are static).
  */
 #ifndef SEARCH_H
