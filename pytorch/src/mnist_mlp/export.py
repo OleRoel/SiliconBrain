@@ -21,6 +21,14 @@ from mnist_mlp.model import MLP, load
 INPUT_SCALING = "x = pixel / 252.45 + 0.01 (pixel 0..255, row-major 28x28)"
 
 
+def strip_node_metadata(proto) -> None:
+    """Drops the per-node metadata and doc strings the dynamo exporter writes (stack traces
+    with local file paths). They do not affect the network or its fixfold hash."""
+    for node in proto.graph.node:
+        del node.metadata_props[:]
+        node.doc_string = ""
+
+
 def export_onnx(model, path: Path, check_x: np.ndarray) -> None:
     model.eval()
     example = torch.zeros(1, model.sizes[0])
@@ -36,6 +44,7 @@ def export_onnx(model, path: Path, check_x: np.ndarray) -> None:
     program.save(str(path), external_data=False)
 
     proto = onnx.load(str(path))
+    strip_node_metadata(proto)
     meta = [("input_scaling", INPUT_SCALING), ("sizes", ",".join(map(str, model.sizes)))]
     if hasattr(model, "arch"):
         meta.append(("arch", model.arch))

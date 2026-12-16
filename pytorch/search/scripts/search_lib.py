@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ziffernsuche im ganzen Kamerabild, Weg A (PC-Test): gemeinsame Teile.
 
 Szenen: 640 x 480 Helligkeitsbilder (Papier 1 .. Tinte 0) mit 0..4 MNIST-Ziffern beliebiger

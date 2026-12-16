@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Web-Interface fuer die Ziffernsuche mit einer Webcam (ohne FPGA), nur Python-Standardbibliothek
 plus OpenCV/numpy/torch wie webcam_search.py.
 

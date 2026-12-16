@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Fenstersuche auswerten: alle ~5000 Fenster pro Szene durch das Netz in Q8.8 (Hardware-Arithmetik,
 bit-gleich mit fixed.golden_forward_ops), Treffer zusammenfassen, mit der Wahrheit vergleichen.
 

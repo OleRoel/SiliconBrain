@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """CNN mit 11 Klassen (0..9 + Hintergrund) fuer die Fenstersuche trainieren.
 
 Gleiche Form wie das Board-CNN (conv 8 -> pool -> conv 16 -> pool -> dense), nur 11 Ausgaenge.

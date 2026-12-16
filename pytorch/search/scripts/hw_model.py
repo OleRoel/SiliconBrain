@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ganzzahliges Modell der Fenstersuche, wie sie in die Hardware soll (Referenz fuer RTL und
 Testbench). Eingabe: die 320 x 240 Quads der Vorschau, q = (R + G + G + B) / 16 (10 bit), wie
 'nncore cam grab' sie liefert.

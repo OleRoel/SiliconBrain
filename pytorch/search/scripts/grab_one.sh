@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 # Ein echtes Kamerabild aufnehmen, holen, durchsuchen:
 #   grab_one.sh NAME "Beschreibung" [Ziffern]
 # speichert search/grabs/real/NAME.pgm, haengt "NAME;Ziffern;Beschreibung" an labels.csv,

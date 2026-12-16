@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ziffern einer Aufnahme finden (nur numpy): Tinte -> Komponenten -> Zeilen -> Lesereihenfolge.
 -> Kaesten (x0, y0, x1, y1) in 640 x 480 px."""
 import sys, numpy as np

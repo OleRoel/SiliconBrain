@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Echte Ziffern aus Aufnahmen eines beschrifteten Blatts als MNIST-artige 28 x 28-Bilder:
 real_glyphs.py OUT.npz LABEL GRAB.pgm ...  (LABEL = Ziffern in Lesereihenfolge; nur Aufnahmen,
 in denen seg_grab genau len(LABEL) Ziffern findet). Laeuft mit System-python3 (PIL)."""

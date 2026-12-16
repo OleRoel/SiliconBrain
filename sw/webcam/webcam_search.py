@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ziffernsuche auf einem Webcam-Bild, in Software (hw_model.py, bit-genau wie cam_search).
 
 Erster Schritt zu einer Version ohne FPGA (PC, spaeter Raspberry Pi). Holt ein Bild von einer

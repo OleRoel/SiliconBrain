@@ -47,8 +47,8 @@ Build the core from the repository root with
 | `runs/real32.*` | the previous [16,32] network (hash 0x9c70afbb, 2253 cycles: a full sheet takes ~56 ms) |
 
 Not tracked: the EMNIST letters (`data/emnist-letters-*-idx*-ubyte.gz`, from NIST), the camera
-MNIST set `build/cam_data/camera_train.csv` (see docs/STATUS.md), MNIST in `data/` (repository root)
-and older runs.
+MNIST set `build/cam_data/camera_train.csv` (recorded with `make cam-record`,
+`hw/cam/test/cam_record.py`), MNIST in `data/` (repository root) and older runs.
 
 The glyphs are rebuilt with system Python (PIL) from `pytorch/search`:
 ```sh

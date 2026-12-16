@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Fenstersuche auf echten Kamerabildern ('nncore cam grab f.pgm' auf dem Board): 320x240
 Bayer-Quads (R+G+G+B)/16, 10 bit. Jedes Quad wird zu 2x2 Pixeln eines 640x480-Bildes mit
 Helligkeit Wert/1023 (also der mittlere 12-bit-Wert / 4095, wie die Blocksummen des Feeders);

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """The digit search in C (sw/src/search.c, libsearch.so from `make search-c`) for Python: the
 same results as hw_model.search, in the same form (digit, cx, cy, size, margin, B).
 

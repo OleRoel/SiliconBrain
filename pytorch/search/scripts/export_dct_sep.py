@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ein Suchnetz mit DCT-parametrisierter zweiter Faltung (train_search.py --dct1 K) als ONNX in der
 zerlegten Form fuer fixfold (train_search.Separable, wie out/dct/scripts/export_separable.py fuer
 das MNIST-CNN): conv0 -> depthwise 3x3 mit den Basismustern (0 / +-1, ohne Multiplizierer) ->

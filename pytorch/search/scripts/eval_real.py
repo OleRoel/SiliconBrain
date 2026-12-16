@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Fenstersuche auf den echten Kamerabildern (search/grabs/real/*.pgm, labels.csv:
 NAME;Ziffern;Beschreibung) fuer ein oder mehrere Modelle auswerten.
 

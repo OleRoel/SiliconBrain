@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """The digit search in C (libsearch.so) against hw_model.py: levels, every window's argmax and
 margin, and the detections, on every real grab (pytorch/search/grabs) at several margins, and on
 synthetic scenes. Exit status 1 on any difference.

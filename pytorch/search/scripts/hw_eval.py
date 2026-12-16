@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ole Roel
+# SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Ganzzahliges Hardware-Modell (hw_model.py) gegen die Gleitkomma-Suche: echte Blaetter
 (grabs/real) und kuenstliche Szenen (mit/ohne Ablenker), gleiche Zuordnung wie eval_real /
 eval_search.
