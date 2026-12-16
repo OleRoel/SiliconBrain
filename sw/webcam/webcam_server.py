@@ -24,7 +24,6 @@ import cv2
 import numpy as np
 
 import webcam_search as ws
-import hw_model
 
 CONFIG = Path.home() / ".config/siliconbrain-webcam.json"
 DEFAULTS = {"crop": None, "margin": 384, "threshold": 96, "rotate": 0, "focus": None}  # focus None: Autofokus
@@ -44,7 +43,7 @@ class Engine:
         self.seq = 0
         self.full_jpg = self.result_jpg = None
         self.state = {}
-        self.qops, self.forward = ws.load_net(a.model)
+        self.search, self.engine = ws.make_search(a.engine, a.model, a.threads)
         self.cam = ws.Camera(a.device, tuple(map(int, a.size.split("x"))), None,
                              self.settings["rotate"], a.warmup, a.manual, reconnect=True)
         self.cam_ops = ["focus"]                # im Kamera-Thread ausfuehren (OpenCV ist nicht threadsicher)
@@ -119,8 +118,7 @@ class Engine:
             q = ws.quads(vga, self.a.linear)
             t1 = time.perf_counter()
             stats = {}
-            dets = hw_model.search(q, self.qops, self.forward, margin=s["margin"],
-                                   threshold=s["threshold"], stats=stats)
+            dets = self.search(q, s["margin"], s["threshold"], stats)
             t2 = time.perf_counter()
 
             res = vga.copy()
@@ -151,7 +149,7 @@ class Engine:
             state = {
                 "settings": s, "crop": crop, "size": [w, h],
                 "grab_ms": round(1e3 * (t1 - t0)), "search_ms": round(1e3 * (t2 - t1)),
-                "fps": round(fps, 1), "cam_focus": self.cam.cap.get(cv2.CAP_PROP_FOCUS), "windows": stats["windows"], "run": stats["run"],
+                "fps": round(fps, 1), "engine": self.engine, "cam_focus": self.cam.cap.get(cv2.CAP_PROP_FOCUS), "windows": stats["windows"], "run": stats["run"],
                 "text": [" ".join(str(d[0]) for d in sorted(ln, key=lambda d: d[1])) for ln in lines],
                 "dets": [{"digit": int(dg), "cx": int(cx), "cy": int(cy), "size": int(sz),
                           "margin": int(sc), "B": int(B)} for dg, cx, cy, sz, sc, B in dets],
@@ -232,7 +230,7 @@ async function poll(){
     $('refocus').disabled = s.focus !== null;
     if (!editing) { $('focus').value = s.focus ?? st.cam_focus; $('focusv').textContent = (s.focus ?? st.cam_focus) + (s.focus === null ? ' (auto)' : ''); }
     $('text').textContent = st.text.join('\n') || '–';
-    $('perf').textContent = `Bild ${st.grab_ms} ms, Suche ${st.search_ms} ms, ${st.fps} Bilder/s, ` +
+    $('perf').textContent = `Bild ${st.grab_ms} ms, Suche ${st.search_ms} ms (${st.engine}), ${st.fps} Bilder/s, ` +
       `${st.run} von ${st.windows} Fenstern gerechnet, ${st.dets.length} Treffer`;
     $('cropinfo').textContent = st.crop ? `Ausschnitt ${st.crop.join(', ')} von ${st.size.join(' × ')}`
                                         : `ganzes Bild ${st.size.join(' × ')} (mittig 4:3)`;
@@ -327,6 +325,8 @@ def main():
     ap.add_argument("--warmup", type=int, default=30)
     ap.add_argument("--manual", action="store_true")
     ap.add_argument("--linear", action="store_true")
+    ap.add_argument("--engine", default="auto", choices=("auto", "c", "python"))
+    ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8025)
     a = ap.parse_args()

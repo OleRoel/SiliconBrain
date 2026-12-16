@@ -9,6 +9,10 @@
 #   make test       build the mocks and run the self tests
 #   make race      nnrace (FPGA against ARM) with fixfold's C target from NET_C_DIR (default
 #                  ../build/c-stream, made by the top-level `make race`), board and mock build
+#   make search    the digit search in C (search.c, search_cli, libsearch.so for sw/webcam) with
+#                  fixfold's C target of the search network from SEARCH_C_DIR (default
+#                  ../build/c-search, made by the top-level `make search-c`), native
+#   make search-arm  search_cli for the DE25-Nano's HPS (aarch64, static)
 #   make clean
 #
 # Override the cross compiler if needed, e.g.:
@@ -29,7 +33,16 @@ NET_C_DIR ?= ../build/c-stream
 RACE_CFLAGS := -O3 -std=c11 -Wall -Wextra -Iinclude -I$(NET_C_DIR)
 RACE_SRC    := src/nnrace.c $(NET_C_DIR)/net.c
 
-.PHONY: all target mock test clean race
+# The search network: with a net.c whose buffers are FIXFOLD_STATE (fixfold after 0.2.0.0) the
+# windows run on all cores (OpenMP, thread-local buffers); an older net.c runs on one thread.
+SEARCH_C_DIR ?= ../build/c-search
+SEARCH_MT    := $(shell grep -qs FIXFOLD_STATE $(SEARCH_C_DIR)/net.c && echo 1)
+SEARCH_CFLAGS := -O3 -std=c11 -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L -Iinclude -I$(SEARCH_C_DIR) \
+                 $(if $(SEARCH_MT),-fopenmp -DSEARCH_NET_THREAD_SAFE '-DFIXFOLD_STATE=static _Thread_local')
+SEARCH_SRC   := src/search.c $(SEARCH_C_DIR)/net.c
+SEARCH_DEPS  := $(SEARCH_SRC) $(SEARCH_C_DIR)/net.h include/search.h
+
+.PHONY: all target mock test clean race search search-arm
 
 all: target
 
@@ -57,6 +70,20 @@ $(BUILD)/nnrace: $(RACE_SRC) $(NET_C_DIR)/net.h src/hal_devmem.c $(HDRS) | $(BUI
 
 $(BUILD)/nnrace-mock: $(RACE_SRC) $(NET_C_DIR)/net.h src/hal_mock_core.c $(HDRS) | $(BUILD)
 	$(CC) $(RACE_CFLAGS) -O2 -g -pthread -o $@ $(RACE_SRC) src/hal_mock_core.c -lm
+
+search: $(BUILD)/search_cli $(BUILD)/libsearch.so
+	@$(if $(SEARCH_MT),true,echo "search: $(SEARCH_C_DIR)/net.c has static buffers (fixfold <= 0.2.0.0): one thread")
+
+$(BUILD)/search_cli: src/search_cli.c $(SEARCH_DEPS) | $(BUILD)
+	$(CC) $(SEARCH_CFLAGS) -o $@ src/search_cli.c $(SEARCH_SRC)
+
+$(BUILD)/libsearch.so: $(SEARCH_DEPS) | $(BUILD)
+	$(CC) $(SEARCH_CFLAGS) -fPIC -shared -o $@ $(SEARCH_SRC)
+
+search-arm: $(BUILD)/search_cli-aarch64
+
+$(BUILD)/search_cli-aarch64: src/search_cli.c $(SEARCH_DEPS) | $(BUILD)
+	$(CROSS_COMPILE)gcc $(SEARCH_CFLAGS) -mcpu=cortex-a76.cortex-a55 -static -o $@ src/search_cli.c $(SEARCH_SRC)
 
 test: mock
 	./tests/run_tests.sh $(BUILD)/nnfpga-mock

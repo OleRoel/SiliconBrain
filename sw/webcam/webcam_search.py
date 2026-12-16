@@ -167,6 +167,31 @@ def load_net(path):
     return qops, lambda x: q_forward(qops, x)
 
 
+def make_search(engine, model, threads=0):
+    """-> (search(q, margin, threshold, stats) -> Treffer wie hw_model.search, Name).
+    engine: c (sw/build/libsearch.so, 'make search-c'), python (hw_model + PyTorch) oder auto
+    (c, wenn gebaut). Beide liefern dieselben Treffer (check_c.py)."""
+    if engine in ("c", "auto"):
+        import csearch
+        try:
+            cs = csearch.CSearch()
+        except FileNotFoundError:
+            if engine == "c":
+                raise
+        else:
+            def run_c(q, margin, threshold, stats):
+                d = cs.search(q, margin=margin, threshold=threshold, threads=threads)
+                stats.update(windows=cs.stats.windows, run=cs.stats.run, threads=cs.stats.threads)
+                return d
+            n = threads or os.cpu_count()
+            return run_c, f"C, {n} Threads" if cs.parallel else "C, 1 Thread"
+    qops, forward = load_net(model)
+
+    def run_py(q, margin, threshold, stats):
+        return hw_model.search(q, qops, forward, margin=margin, threshold=threshold, stats=stats)
+    return run_py, "Python"
+
+
 def quads(img, linear):
     """BGR 640 x 480 -> Quads [240, 320] int64, 0..1020."""
     f = img.astype(np.float64) / 255
@@ -212,13 +237,17 @@ def main():
     ap.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
     ap.add_argument("--raw", action="store_true", help="zusaetzlich das ganze Kamerabild speichern")
     ap.add_argument("--linear", action="store_true", help="sRGB-Gamma herausrechnen")
+    ap.add_argument("--engine", default="auto", choices=("auto", "c", "python"),
+                    help="Suche in C (libsearch.so) oder Python; auto: C, wenn gebaut")
+    ap.add_argument("--threads", type=int, default=0, help="C: Threads (0: alle)")
     ap.add_argument("--manual", action="store_true", help="Fokus/Belichtung/WB nach dem Einschwingen festhalten")
     ap.add_argument("--out", type=Path, default=Path("/tmp/webcam_search"))
     a = ap.parse_args()
     if a.list:
         return list_devices()
 
-    qops, forward = load_net(a.model)
+    search, engine = make_search(a.engine, a.model, a.threads)
+    print(f"Suche: {engine}")
     a.out.mkdir(parents=True, exist_ok=True)
     cam = None
     if not a.pgm:
@@ -240,8 +269,7 @@ def main():
             q = quads(cam.read(), a.linear)
         t1 = time.perf_counter()
         stats = {}
-        dets = hw_model.search(q, qops, forward, margin=a.margin,
-                               threshold=a.threshold, stats=stats)
+        dets = search(q, a.margin, a.threshold, stats)
         t2 = time.perf_counter()
         stem = a.out / f"frame{i:03d}"
         write_pgm(stem.with_suffix(".pgm"), q)

@@ -60,12 +60,14 @@ python3 -c "import numpy as np; a, b = np.load('data/real17.npz'), np.load('data
 
 ## Webcam, without the FPGA (`sw/webcam/`)
 
-The same search in software on a PC (later a Raspberry Pi) with a USB webcam: `hw_model.search`,
-bit-exact with `cam_search`. The frame becomes the D5M quads as q = R + 2 G + B of a 640 x 480
-crop (0..1020, about the 10 bit of (R + G + G + B) / 16); the per-window contrast stretch
-absorbs the rest of the difference between the cameras.
+The same search in software on a PC (later a Raspberry Pi) with a USB webcam, bit-exact with
+`cam_search`: in C (`sw/src/search.c`, below) or in Python (`hw_model.search`). The frame becomes
+the D5M quads as q = R + 2 G + B of a 640 x 480 crop (0..1020, about the 10 bit of
+(R + G + G + B) / 16); the per-window contrast stretch absorbs the rest of the difference
+between the cameras.
 
 ```sh
+make search-c FIXFOLD=../fixfold          # the C search (sw/build/libsearch.so), see below
 cd pytorch
 uv pip install opencv-python-headless     # not in pyproject: run with --no-sync
 uv run --no-sync python ../sw/webcam/webcam_search.py --list
@@ -76,8 +78,53 @@ uv run --no-sync python ../sw/webcam/webcam_search.py --device C925e --size 1920
 uv run --no-sync python ../sw/webcam/webcam_server.py --device C925e
 ```
 
-The digits should be about 80 px tall in the 640 x 480 crop: with a Logitech C925e on the ring
-light, a 800 x 600 crop of the 1920 x 1080 frame reads all 19 digits of a sheet (in some frames
-one 0 as 6, or one extra box on a 1), the 960 x 720 crop misses 2 of them. On a Ryzen 7 7840U a frame takes ~200 ms (PyTorch, about 1,800 of 4,209
-windows through the network), 4 frames/s. `--host 0.0.0.0` makes the page visible on the
-network (no login).
+`--engine auto` (the default) searches in C when `sw/build/libsearch.so` exists, else in Python
+(`--engine c|python` forces one; `--threads N`). The digits should be about 80 px tall in the
+640 x 480 crop: with a Logitech C925e on the ring light, a 800 x 600 crop of the 1920 x 1080
+frame reads all 19 digits of a sheet (in some frames one 0 as 6, or one extra box on a 1), the
+960 x 720 crop misses 2 of them. On a Ryzen 7 7840U the web interface runs at 15 frames/s with
+the C search (~11 ms; the camera's 1080p frames take ~50 ms), 4 frames/s in Python (~200 ms).
+`--host 0.0.0.0` makes the page visible on the network (no login).
+
+### The search in C (`sw/src/search.c`, `sw/include/search.h`)
+
+A port of `hw_model.py` with fixfold's C target of the same ONNX as the FPGA core (`net.c`,
+hash `0x5d9b7079`): levels, contrast stretch, network and merge in integers, bit-exact. The
+windows run on all cores with OpenMP when the generated `net.c` has thread-local buffers
+(fixfold's `FIXFOLD_STATE`, after 0.2.0.0: `FIXFOLD=../fixfold`); with an older fixfold, on one
+thread.
+
+```sh
+make search-c FIXFOLD=../fixfold    # build/c-search/net.c, sw/build/search_cli, sw/build/libsearch.so
+make search-c-test                  # against hw_model.py: every grab + 20 scenes x 3 margins
+sw/build/search_cli --repeat 20 [--threads N] [--trace F] [--levels F] QUADS.pgm|quads.txt
+make -C sw search-arm SEARCH_C_DIR=$PWD/build/c-search   # static aarch64 for the board's HPS
+```
+
+`search_cli` prints the detections as `hw_model.py`'s `dets.txt`, and with `--trace` / `--levels`
+the testbench files `trace.txt` / `levels.txt`: for r008 and r010 all three are identical to the
+testbench's (also the aarch64 build under QEMU). `make search-c-test`: 288 of 288 searches
+identical (76 grabs and 20 synthetic scenes, margins 0, 384, 640).
+
+| r010 (2,387 of 4,209 windows through the network) | time per sheet |
+|---|---|
+| Python (`hw_model.search`, PyTorch on all cores) | ~300-450 ms |
+| C, Ryzen 7 7840U, 1 thread | 72 ms (levels 0.9, windows 71, merge 0.02) |
+| C, 2 / 4 / 8 / 16 threads | 36 / 20 / 16 / 15 ms |
+| FPGA (`cam_search` + `nn_core` at 100 MHz, testbench: 2,267,511 cycles) | 22.7 ms |
+
+On the DE25-Nano (`make -C sw search-arm`, `search_cli` pinned with `taskset`, the fastest of 10
+runs; CPU 0-1 Cortex-A55, CPU 2-3 Cortex-A76):
+
+| r010 (2,387 windows through the network) | time per sheet | FPGA faster by |
+|---|---|---|
+| A55, 1 thread | 918 ms | 40x |
+| A76, 1 thread | 528 ms | 23x |
+| 2 x A55 / 2 x A76 | 463 / 266 ms | 20x / 12x |
+| all 4 cores | 170 ms | 7.5x |
+| FPGA | 22.7 ms | |
+
+On a live grab of the same sheet (2,385 windows) the FPGA's list (`nncore cam search`, from the
+frame after the grab: 19 detections, `SEARCH_CYCLES` 22.7 ms) and `search_cli` on the board are
+identical: digits, positions, levels, slot order and margins. One A76 takes ~220 us per window
+(the Ryzen ~30 us); the levels cost 2.5-6 ms on the board, the merge under 0.1 ms.

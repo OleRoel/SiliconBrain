@@ -124,7 +124,7 @@ STREAM_SRC  = $(abspath $(BLOCKS_DIR))/src
 BLOCKS_DEPS = $(BLOCKS_DIR)/.version
 endif
 
-.PHONY: race race-run
+.PHONY: race race-run search-c search-c-test
 .PHONY: all train generate onnx onnx-test vhdl stream fixfold-check FORCE asic-verilog asic-sim asic-core asic asic-gls asic-view asic-render asic-render3d sim check-core bitstream timing sw program flash autostart flatfield-get deploy test clean \
         cam-sim check-cam cam-bitstream cam-program cam-cards cam-hitrate cam-ipad-server cam-ipad-demo cam-record
 
@@ -375,6 +375,22 @@ $(RACE_C_DIR)/net.c: $(STREAM_DIR)/.args $(ONNX)
 
 race: $(RACE_C_DIR)/net.c
 	$(MAKE) -C sw race NET_C_DIR=$(abspath $(RACE_C_DIR))
+
+# The whole-image digit search in C (sw/src/search.c) with fixfold's C target of the search
+# network: native search_cli + libsearch.so (sw/webcam), search-c-test against hw_model.py on
+# the real grabs. FIXFOLD=../fixfold until a fixfold release has FIXFOLD_STATE (else one thread).
+SEARCH_ONNX  ?= pytorch/search/runs/realdct8_sep.onnx
+SEARCH_C_DIR := build/c-search
+$(SEARCH_C_DIR)/net.c: $(SEARCH_ONNX) FORCE
+	@mkdir -p $(SEARCH_C_DIR)
+	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh c $(abspath $(SEARCH_ONNX)) --out $(abspath $(SEARCH_C_DIR)) > $(SEARCH_C_DIR)/fixfold.log
+	@grep -h "network hash" $(SEARCH_C_DIR)/fixfold.log
+
+search-c: $(SEARCH_C_DIR)/net.c
+	$(MAKE) -C sw search SEARCH_C_DIR=$(abspath $(SEARCH_C_DIR))
+
+search-c-test: search-c
+	cd pytorch && uv run --no-sync python ../sw/webcam/check_c.py search/runs/realdct8.pt
 
 # nncore's deploy copies mnist_test.csv there; the camera feed owns nn_core, so it is stopped
 # (make deploy, or a reboot with make autostart, turns it on again)
