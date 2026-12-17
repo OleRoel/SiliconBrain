@@ -40,7 +40,7 @@ architecture sim of cam_nn_tb is
     end function;
 
     constant CLK_PERIOD : time := 10 ns;      -- 100 MHz
-    constant PIX_PERIOD : time := 39.8 ns;    -- ~25 MHz, phase drifts against clk
+    constant PIX_PERIOD : time := 26.6 ns;    -- ~37.5 MHz, phase drifts against clk
     constant VCLK_PERIOD : time := 39.683 ns; -- 25.2 MHz video clock (HDMI not checked here)
     constant FULL    : boolean  := BLOCK_LOG2 = 4;
     constant B       : positive := 2 ** BLOCK_LOG2;
@@ -790,6 +790,8 @@ begin
                "SHUTTER_WIDTH_LOWER = 0x" & to_hstring(regs(16#09#)));
         expect(regs(16#35#) = x"000D", "GLOBAL_GAIN = 0x" & to_hstring(regs(16#35#)));
         expect(regs(16#20#) = x"C040", "READ_MODE_2 = 0x" & to_hstring(regs(16#20#)));
+        expect(regs(16#10#) = x"0053" and regs(16#11#) = x"1201" and regs(16#12#) = x"0005",
+               "sensor PLL registers (37.5 MHz)");
 
         -- Host I2C access through the I2C register
         cam_wr(R_I2C, x"00350018");                       -- write reg 0x35 = 0x0018
@@ -1156,7 +1158,8 @@ begin
                 wait for 1 us;
             end loop;
             expect(d(0) = '1' and d(1) = '1' and d(2) = '0', "REINIT: STATUS = 0x" & to_hstring(d));
-            expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)) and regs(16#35#) = x"000D",
+            expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)) and regs(16#35#) = x"000D"
+                   and regs(16#10#) = x"0053" and regs(16#11#) = x"1201" and regs(16#12#) = x"0005",
                    "REINIT: sensor registers not configured again");
         end if;
 

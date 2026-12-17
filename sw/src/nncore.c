@@ -753,12 +753,15 @@ static void cam_print_timing(nn_hal *h, const char *prefix, long shutter)
     long hb = cam_i2c(h, 1, MT9P001_HBLANK, 0), vb = cam_i2c(h, 1, MT9P001_VBLANK, 0);
     long rm = cam_i2c(h, 1, MT9P001_ROW_MODE, 0), cm = cam_i2c(h, 1, MT9P001_COL_MODE, 0);
     long g = cam_i2c(h, 1, MT9P001_GAIN, 0);
-    if (hb < 0 || vb < 0 || rm < 0 || cm < 0 || g < 0) { printf("%s%ld rows\n", prefix, shutter); return; }
-    double row_s = mt9p001_row_pclk((unsigned)hb, (unsigned)rm, (unsigned)cm) / MT9P001_PIXCLK_HZ;
+    long pc = cam_i2c(h, 1, MT9P001_PLL_CTRL, 0), p1 = cam_i2c(h, 1, MT9P001_PLL_CFG1, 0);
+    long p2 = cam_i2c(h, 1, MT9P001_PLL_CFG2, 0);
+    if (hb < 0 || vb < 0 || rm < 0 || cm < 0 || g < 0 || pc < 0 || p1 < 0 || p2 < 0) { printf("%s%ld rows\n", prefix, shutter); return; }
+    double pix = mt9p001_pixclk_hz((unsigned)pc, (unsigned)p1, (unsigned)p2);
+    double row_s = mt9p001_row_pclk((unsigned)hb, (unsigned)rm, (unsigned)cm) / pix;
     unsigned long rows = mt9p001_frame_rows((unsigned)vb, (unsigned long)shutter);
     printf("%s%ld rows = %.1f ms (%.1f us per row, rows binned %ldx, skipped %ldx), gain 0x%02lx; "
-           "sensor frame %lu rows = %.1f fps\n", prefix, shutter, shutter * row_s * 1e3, row_s * 1e6,
-           ((rm >> 4) & 3) + 1, (rm & 7) + 1, g, rows, 1.0 / (rows * row_s));
+           "sensor frame %lu rows = %.1f fps at %.1f MHz\n", prefix, shutter, shutter * row_s * 1e3, row_s * 1e6,
+           ((rm >> 4) & 3) + 1, (rm & 7) + 1, g, rows, 1.0 / (rows * row_s), pix / 1e6);
 }
 
 static void cam_status(nn_hal *h, uint64_t base)

@@ -8,8 +8,9 @@
 --             reset or CTRL.REINIT, then d5m_i2c_config (640x480, exposure
 --             SHUTTER rows, READ_MODE_2 = 0xC040: rows and columns mirrored
 --             like the Terasic demos; ROW_MODE 0x0013: rows binned 2x (not
---             4x), 22.7 fps instead of 13.9, GAIN 0x0D makes up for the
---             shorter exposure) and host register access through I2C
+--             4x), GAIN 0x0D makes up for the shorter exposure; PIXCLK
+--             37.5 MHz from the sensor's PLL, 34 fps) and host register
+--             access through I2C
 --   d5m_frame_stats : lines, pixels, frame counter, frame period
 --   d5m_gray28      : PIXCLK domain, 448x448 centre -> 28x28 block sums
 --   cam_nn_feeder   : stretch + normalise -> nn_core (Avalon-MM master m0),
@@ -140,10 +141,13 @@ entity cam_nn is
         I2C_HZ         : positive := 100_000;
         RESET_CYCLES   : positive := 100_000;     -- sensor reset, 1 ms
         POWERUP_CYCLES : positive := 5_000_000;   -- 50 ms until the first I2C access
-        SHUTTER        : natural  := 480;         -- exposure in rows (41.7 ms at 86.9 us per row)
+        SHUTTER        : natural  := 480;         -- exposure in rows (27.8 ms at 57.9 us per row)
         READ_MODE_2    : natural  := 16#C040#;    -- sensor reg 0x20: mirror rows + columns
-        ROW_MODE       : natural  := 16#0013#;    -- sensor reg 0x22: rows bin 2x + skip 4x (22.7 fps)
-        GAIN           : natural  := 16#000D#;    -- sensor reg 0x35: 1.625x (0x0033 and 0x0008: 13.9 fps)
+        ROW_MODE       : natural  := 16#0013#;    -- sensor reg 0x22: rows bin 2x + skip 4x
+        GAIN           : natural  := 16#000D#;    -- sensor reg 0x35: 1.625x
+        PLL_M          : natural  := 18;          -- PIXCLK = 25 MHz / PLL_N * PLL_M / PLL_P1 = 37.5 MHz
+        PLL_N          : positive := 2;           -- (34 fps; PLL_M = 0: PLL off, 25 MHz, 22.7 fps)
+        PLL_P1         : positive := 6;
         X0             : natural  := 96;          -- 448x448 window in 640x480
         Y0             : natural  := 16;
         BLOCK_LOG2     : positive := 4;           -- 16x16 blocks
@@ -410,7 +414,8 @@ begin
     i2c_cfg : entity work.d5m_i2c_config
         generic map(CLK_HZ => CLK_HZ, I2C_HZ => I2C_HZ, POWERUP_CYCLES => POWERUP_CYCLES,
                     SHUTTER => SHUTTER, READ_MODE_2 => READ_MODE_2,
-                    ROW_MODE => ROW_MODE, GAIN => GAIN)
+                    ROW_MODE => ROW_MODE, GAIN => GAIN,
+                    PLL_M => PLL_M, PLL_N => PLL_N, PLL_P1 => PLL_P1)
         port map(
             clk => clk, rst => cfg_rst,
             done => cfg_done, chip_id => chip_id, nack_any => nack_any,

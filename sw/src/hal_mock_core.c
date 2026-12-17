@@ -9,7 +9,7 @@
  * instantly, so BUSY is never seen.
  *
  * Opened at CAM_DEFAULT_BASE, it models the camera block cam_0 instead
- * (hw/cam/rtl/cam_nn.vhd): a frame every ~51 ms of wall-clock time (exposure
+ * (hw/cam/rtl/cam_nn.vhd): a frame every ~29 ms of wall-clock time (exposure
  * 480 rows); with FEED on, each frame goes through the same integer math as
  * the hardware (16x16 block sums, stretch, normalisation) into the nn_core
  * model opened before. The scene is the next row of the MNIST CSV in
@@ -94,13 +94,13 @@ static double mono_s(void)
     return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-/* MT9P001 frame time (cam_regs.h): 44 ms with the cam_nn defaults */
+/* MT9P001 frame time (cam_regs.h): 29 ms with the cam_nn defaults */
 static double cam_frame_s(const cam_model *m)
 {
     unsigned long sw = (unsigned long)m->sensor[MT9P001_SHUTTER_UPPER] << 16 | m->sensor[MT9P001_SHUTTER_LOWER];
     return mt9p001_frame_rows(m->sensor[MT9P001_VBLANK], sw)
          * mt9p001_row_pclk(m->sensor[MT9P001_HBLANK], m->sensor[MT9P001_ROW_MODE], m->sensor[MT9P001_COL_MODE])
-         / MT9P001_PIXCLK_HZ;
+         / mt9p001_pixclk_hz(m->sensor[MT9P001_PLL_CTRL], m->sensor[MT9P001_PLL_CFG1], m->sensor[MT9P001_PLL_CFG2]);
 }
 
 /* Sensor registers after d5m_i2c_config with the cam_nn generics (sensor defaults otherwise 0). */
@@ -116,6 +116,9 @@ static void cam_sensor_init(cam_model *m)
     m->sensor[MT9P001_COL_MODE] = 0x0033;
     m->sensor[MT9P001_SHUTTER_LOWER] = 480;
     m->sensor[MT9P001_GAIN] = 0x000D;
+    m->sensor[MT9P001_PLL_CTRL] = 0x0053;
+    m->sensor[MT9P001_PLL_CFG1] = 0x1201;
+    m->sensor[MT9P001_PLL_CFG2] = 0x0005;
 }
 
 /* Scene as 28x28 pixels, 0 = paper .. 255 = ink. */

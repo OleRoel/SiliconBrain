@@ -10,15 +10,21 @@
 -- Register values follow the Terasic DE2-115 / sahandKashani TRDB_D5M demos:
 -- 2560x1920 window with 4x skip -> 640x480 output (ROW_MODE: 0x0033 = rows
 -- binned 4x as in the demos, 0x0013 = binned 2x, 0x0003 = only skipped;
--- columns always bin 4x + skip 4x), sensor PLL unused (PIXCLK = XCLKIN). SHUTTER is the exposure in
+-- columns always bin 4x + skip 4x). SHUTTER is the exposure in
 -- rows (Shutter Width Lower), GAIN the global gain (reg 0x35, 8 = 1x).
+-- PLL_M = 0: sensor PLL unused, PIXCLK = XCLKIN. Else PIXCLK = XCLKIN / PLL_N
+-- * PLL_M / PLL_P1, with XCLKIN / PLL_N in 2 .. 13.5 MHz and the VCO (XCLKIN /
+-- PLL_N * PLL_M) in 180 .. 360 MHz: the PLL is powered and set first and used
+-- after the last register, so it has the 7 writes between (I2C_HZ 100 kHz:
+-- ~2.7 ms) to lock (1 ms).
 -- Frame timing (MT9P001 data sheet, horizontal blank 0, vertical blank 25):
 --   t_row = 2 * max(320 + HBmin, 486 + 346 * row_bin) PIXCLKs,
 --   HBmin = 346 * (row_bin + 1) + 64 + 10 (columns binned 4x),
 --   frame = max(480 + 26, SHUTTER + 1) rows.
 -- At 25 MHz: rows binned 4x 142.2 us per row, 72 ms per frame (13.9 fps);
 -- binned 2x 86.9 us, 44 ms (22.7 fps); only skipped 59.2 us, 30 ms (33.4 fps)
--- (all measured on the board 2026-11-23). A shorter row collects less light
+-- (all measured on the board 2026-11-23); binned 2x at 37.5 MHz 57.9 us, 29 ms
+-- (34 fps, measured 2026-12-17). A shorter row collects less light
 -- at the same SHUTTER, so GAIN makes up for it: 0x0D (1.625x) at bin 2x,
 -- 0x13 (2.375x) without binning. Without binning, thin strokes of small
 -- digits alias between the read rows (iPad, 1000 MNIST images: 93.5 % vs.
@@ -38,7 +44,10 @@ entity d5m_i2c_config is
         SHUTTER        : natural  := 1943;        -- sensor default (~5 fps)
         READ_MODE_2    : natural  := 16#0040#;    -- sensor default (no mirroring)
         ROW_MODE       : natural  := 16#0033#;    -- reg 0x22: rows bin 4x + skip 4x
-        GAIN           : natural  := 16#0008#     -- reg 0x35: 1x (sensor default)
+        GAIN           : natural  := 16#0008#;    -- reg 0x35: 1x (sensor default)
+        PLL_M          : natural  := 0;           -- reg 0x11 [15:8], 16 .. 255; 0 = PLL off
+        PLL_N          : positive := 1;           -- reg 0x11 [5:0] + 1
+        PLL_P1         : positive := 1            -- reg 0x12 [4:0] + 1
     );
     port(
         clk       : in  std_logic;
@@ -75,7 +84,7 @@ architecture rtl of d5m_i2c_config is
     end record;
     type reg_list_t is array (natural range <>) of reg_write_t;
 
-    constant CFG : reg_list_t := (
+    constant CFG_SENSOR : reg_list_t := (
         (x"03", x"077F"),   -- ROW_SIZE      1919 -> 1920 rows
         (x"04", x"09FF"),   -- COLUMN_SIZE   2559 -> 2560 columns
         (x"22", std_logic_vector(to_unsigned(ROW_MODE, 16))),      -- ROW_ADDRESS_MODE
@@ -84,6 +93,23 @@ architecture rtl of d5m_i2c_config is
         (x"09", std_logic_vector(to_unsigned(SHUTTER, 16))),       -- SHUTTER_WIDTH_LOWER
         (x"35", std_logic_vector(to_unsigned(GAIN, 16)))           -- GLOBAL_GAIN
     );
+    constant CFG_PLL : reg_list_t := (
+        (x"10", x"0051"),   -- PLL_CONTROL   power up, not used yet
+        (x"11", std_logic_vector(to_unsigned(PLL_M * 256 + PLL_N - 1, 16))),   -- PLL_CONFIG_1
+        (x"12", std_logic_vector(to_unsigned(PLL_P1 - 1, 16)))     -- PLL_CONFIG_2
+    );
+    constant CFG_PLL_USE : reg_list_t(0 to 0) := (0 => (x"10", x"0053"));   -- PLL_CONTROL: use it
+
+    function cfg_list return reg_list_t is
+    begin
+        if PLL_M = 0 then
+            return CFG_SENSOR;
+        end if;
+        return CFG_PLL & CFG_SENSOR & CFG_PLL_USE;
+    end function;
+
+    constant CFG_ALL : reg_list_t := cfg_list;
+    constant CFG     : reg_list_t(0 to CFG_ALL'length - 1) := CFG_ALL;
 
     -- Transaction 0 reads CHIP_VERSION; transactions 1..CFG'length write CFG.
     constant LAST_TXN  : natural := CFG'length;

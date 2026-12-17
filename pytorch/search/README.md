@@ -7,25 +7,39 @@ boxes per line).
 
 ```sh
 cd pytorch
-# train (the network on the board: realdct8, [8,32] channels, the second convolution as 3 of
-# the 9 DCT basis images per kernel, 864 cycles per window)
+# train realdct8, the base of the network on the board: [8,32] channels, the second convolution
+# as 3 of the 9 DCT basis images per kernel
 uv run python search/scripts/train_search.py --scenes 15000 --pad --stride 16:2,8:4,4:4,2:5,24:2 \
     --levels 24,16,8,4,2 --distract --hard 20 --lmax 460 --channels 8,32 --dct1 3 \
     --rows 0.4 --letter-rows 0.5 --more-letters --real search/data/real_bal.npz --real-p 0.15 \
     --out search/runs/realdct8
 # the hardware form: a fixed depthwise 3 x 3 (the integer basis, no multipliers) + a 1 x 1
 uv run python search/scripts/export_dct_sep.py search/runs/realdct8.pt search/runs/realdct8_sep.onnx
+# the network on the board, runs/mag6_32: realdct8 pruned to [6,32] by scripts/prune_search.py
 # evaluate with the integer hardware model: real sheets + synthetic scenes
 # (--stride=2:4,4:3 tries a finer grid on some levels without retraining)
-CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/realdct8.pt --margins 384 --rows --letters
+CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/mag6_32.pt --margins 384 --rows --letters
 # expected values for the testbench (hw/cam/tb/cam_search_tb.vhd)
-uv run python search/scripts/hw_model.py search/runs/realdct8.pt search/grabs/real/r010.pgm OUTDIR
+uv run python search/scripts/hw_model.py search/runs/mag6_32.pt search/grabs/real/r010.pgm OUTDIR
 ```
 
 Build the core from the repository root with
-`make bitstream CORE=stream ONNX=pytorch/search/runs/realdct8_sep.onnx STREAM_ARGS="--pe 8,24,32,11 --simd 9,9,4,2"`
-(fixfold >= 0.2 for the grouped layer; 104 DSP blocks; a full sheet of ~2700 windows takes
-~25 ms, so every camera frame is searched).
+`make bitstream CORE=stream ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--pe 6,18,32,11 --simd 9,9,3,2"`
+(fixfold >= 0.2 for the grouped layer; 81 DSP blocks; a full sheet of 2651 windows takes 24.7 ms,
+so every camera frame is searched, 34 per second with the sensor at 37.5 MHz).
+
+`cam_search` starts a window only when the core is idle, so the time per window follows the
+core's **latency**, not its throughput (796 to 800 cycles in every row below). It depends on the folds
+of the last layer (`mag6_32`, the first three layers unchanged):
+
+| last layer | multipliers there | latency | full sheet on the board |
+|---|---|---|---|
+| pe 1, simd 16 | 16 | 1331 cycles | 35.2 ms (2555 windows) |
+| pe 11, simd 1 | 11 | 1100 cycles | |
+| pe 1, simd 32 | 32 | 1080 cycles | |
+| **pe 11, simd 2** (in use) | 22 | 861 cycles | 24.7 ms (2651 windows) |
+| pe 11, simd 4 | 44 | 837 cycles | |
+| pe 11, simd 8 | 88 | 833 cycles | |
 
 | Path | Content |
 |---|---|
@@ -41,7 +55,8 @@ Build the core from the repository root with
 | `data/real17.npz`, `real14.npz` | 108 real digits (1/7 sheet) and 342 (all-digits sheet), from `real_glyphs.py` |
 | `data/real_bal.npz` | training set: `real17` three times plus `real14`, so that both sheets weigh about the same |
 | `scripts/export_dct_sep.py` | ONNX export of a `--dct1` network as depthwise 3 x 3 (fixed basis) + 1 x 1 |
-| `runs/realdct8.*` | the network on the board ([8,32] with DCT, hash 0x5d9b7079 of `realdct8_sep.onnx`) with training log and evaluation (margin 1.5): real sheets 105/107 with 20 false alarms |
+| `runs/mag6_32.*` | the network on the board (flash since 2026-12-17): `realdct8` pruned by weight magnitude to 6 + 32 channels and fine-tuned (`scripts/prune_search.py`, seed 1), hash 0xa6e8a0b6; real sheets 106/107 with 20 false alarms; 81 DSP blocks, 861 cycles |
+| `runs/realdct8.*` | the previous network ([8,32] with DCT, hash 0x5d9b7079 of `realdct8_sep.onnx`, `STREAM_ARGS="--pe 8,24,32,11 --simd 9,9,4,2"`: 104 DSP blocks, 861 cycles) with training log and evaluation (margin 1.5): real sheets 105/107 with 20 false alarms |
 | `runs/realbal8.*` | the previous [8,32] network (hash 0xb0e98159, 1292 cycles, 162 DSP blocks; 104/107, 25 false alarms) |
 | `runs/realc8_32.*` | the previous [8,32] network (hash 0xa2759678; only the 1/7 sheet: 99/107 real digits vs 104/107) |
 | `runs/real32.*` | the previous [16,32] network (hash 0x9c70afbb, 2253 cycles: a full sheet takes ~56 ms) |

@@ -71,7 +71,7 @@ the core. The HPS only reads results.
 
 1. **Sensor** (`d5m_i2c_config`): 640×480 from the full 2560×1920 array, columns binned 4×, rows
    binned 2× and skipped 4× (register `0x22 = 0x0013`), gain 1.625×, exposure 480 rows, rows and
-   columns mirrored. `PIXCLK` 25 MHz.
+   columns mirrored. `PIXCLK` 37.5 MHz from the sensor's PLL (25 MHz `XCLKIN` / 2 · 18 / 6).
 2. **Block sums** (`d5m_gray28`, `PIXCLK` domain): the centre 448×448 pixels as 28×28 sums of
    16×16 blocks, accumulated while the pixels arrive, with the frame's minimum and maximum; handed
    to the 100 MHz domain through a two-bank dual-clock RAM.
@@ -101,10 +101,19 @@ the core. The HPS only reads results.
 
 **Frame rate.** The row time of the MT9P001 is `2 · max(320 + HBmin, 486 + 346 · row_bin)`
 pixel clocks with `HBmin = 346 · (row_bin + 1) + 64 + 40 / (col_bin + 1)` (data sheet). With rows
-binned 4× a frame took 72 ms (13.9 fps); binning rows 2× gives 22.7 fps and the same accuracy,
+binned 4× a frame took 72 ms (13.9 fps); binning rows 2× gave 22.7 fps and the same accuracy,
 while skipping rows without binning (33.4 fps) lets thin strokes of small digits alias and costs
-two points. Processing is not the limit: the feeder needs about 0.3 ms per frame and the core
-9.3 µs (MLP) or 12.2 µs (CNN).
+two points (all at a `PIXCLK` of 25 MHz). Processing one window is not the limit: the feeder needs
+about 0.3 ms per frame and the core 9.3 µs (MLP) or 12.2 µs (CNN).
+
+The sensor's PLL raises `PIXCLK` to 37.5 MHz: 34 fps. At run time 25, 37.5 and 50 MHz were compared
+on one sheet (`hw/cam/test/cam_pixclk.py`, 100 searches each): no outlier pixels, the same noise
+and the same digits at every clock, with the ring light making up for the shorter row (57.9 µs
+instead of 86.9) by more exposure rows alone. In dim light the longest exposure at the full frame
+rate is a third shorter than at 25 MHz. 37.5 MHz is what the whole-image search
+(`hw/cam/rtl/cam_search.vhd`) keeps up with: 24.7 ms for a full sheet of 2651 windows, against 29 ms
+per frame; at 50 MHz (45 fps, 22 ms) it would search every second frame. In 60 s on the board, 2061
+frames arrived and 2061 were searched (2026-12-17).
 
 **Why scaling, not only centring.** With printed test cards, centring alone left small digits
 behind (6 of 10 at 70 % size). Scaling the bounding box to 20 pixels, first on the CPU

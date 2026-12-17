@@ -151,6 +151,7 @@ begin
         expect(regs(16#23#) = x"0033", "COLUMN_ADDRESS_MODE = 0x" & to_hstring(regs(16#23#)));
         expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)),
                "SHUTTER_WIDTH_LOWER = 0x" & to_hstring(regs(16#09#)));
+        expect(regs(16#10#) = x"0000", "PLL_CONTROL written with the PLL off");
         expect(regs(16#20#) = x"0040", "READ_MODE_2 = 0x" & to_hstring(regs(16#20#)));
 
         -- Host access: write a gain register, read it and CHIP_VERSION back

@@ -41,7 +41,7 @@ end entity cam_hdmi_tb;
 
 architecture sim of cam_hdmi_tb is
     constant CLK_PERIOD  : time := 10 ns;        -- 100 MHz
-    constant PIX_PERIOD  : time := 39.8 ns;      -- ~25 MHz, drifts against clk
+    constant PIX_PERIOD  : time := 26.6 ns;      -- ~37.5 MHz, drifts against clk
     constant VCLK_PERIOD : time := 39.683 ns;    -- 25.2 MHz
     constant NP      : positive := 640;
     constant NL      : positive := 480;

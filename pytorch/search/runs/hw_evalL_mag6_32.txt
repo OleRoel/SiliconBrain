@@ -1,0 +1,26 @@
+Schritte {24: 2, 16: 2, 8: 4, 4: 4, 2: 5}
+mag_6_32_s1.pt: Stufen (24, 16, 8, 4, 2), 4209 Fenster
+
+Echte Blaetter: Hardware-Modell (Gleitkomma-Suche)
+  r001 7    1/1 +0 (1/1 +0)  [591/4209 Fenster gerechnet]  eine 7, mittig, mittelgross
+  r002 38   2/2 +0 (2/2 +0)  [562/4209 Fenster gerechnet]  3 und 8, klein, am linken Rand
+  r003 -    0/0 +2 (0/0 +2)  [1435/4209 Fenster gerechnet]  leeres Blatt mit Kritzelei
+  r004 5    1/1 +2 (1/1 +2)  [1148/4209 Fenster gerechnet]  5 und Kritzelei, klein
+  r005 249  3/3 +0 (3/3 +0)  [823/4209 Fenster gerechnet]  2, 4 und 9 nebeneinander, mittelgross
+  r006 -    0/0 +7 (0/0 +7)  [1593/4209 Fenster gerechnet]  ein Wort, Buchstaben
+  r007 1    1/1 +2 (1/1 +2)  [886/4209 Fenster gerechnet]  eine grosse 1, fuellt fast das Bild
+  r008 6    1/1 +0 (1/1 +0)  [563/4209 Fenster gerechnet]  eine 6 ueber den rechten Rand
+  r009 3    1/1 +0 (0/1 +1)  [931/4209 Fenster gerechnet]  eine grosse 3, Haelfte wird als 2 erkannt (Board 2026-12-10)
+  r010 31415926535897932384 20/20 +0 (20/20 +0)  [2387/4209 Fenster gerechnet]  Pi-Blatt: 20 Ziffern in 4 dichten Reihen, Komma (Board 2026-12-11)
+  r011 6    1/1 +5 (1/1 +5)  [1587/4209 Fenster gerechnet]  Hallo-Blatt mit a x y c z und einer 6 (z ~ 2 mehrdeutig) (Board 2026-12-12)
+  r012 777121749191171771 18/18 +0 (18/18 +0)  [2261/4209 Fenster gerechnet]  1/7-Blatt: 18 Ziffern, europaeische 1en (lange Fahne) und 7en mit Querstrich (Board 2026-12-12)
+  r013 11177177717771117117771 22/23 +0 (22/23 +0)  [2525/4209 Fenster gerechnet]  Test-Blatt 1/7, kleiner: 23 Ziffern, nicht im Training (Board 2026-12-12)
+  r014 3145122378900659477 19/19 +0 (19/19 +0)  [2449/4209 Fenster gerechnet]  Alle-Ziffern-Blatt: 19 Ziffern 0-9 (Board 2026-12-13)
+  r015 7316217998065445 16/16 +2 (16/16 +2)  [2709/4209 Fenster gerechnet]  Test-Blatt alle Ziffern mit x ? pi Delta S, nicht im Training (Board 2026-12-13)
+  Vorsprung 1.5: 106/107 richtig, 20 Fehlalarme  (Gleitkomma 105/107, 21)
+
+200 Szenen ohne Ablenker (11 s), gerechnete Fenster 732 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 87.2 %, falsch 2.5 %, Fehlalarme/Szene 0.05
+
+200 Szenen mit Ablenker (14 s), gerechnete Fenster 1100 von 4209 pro Szene:
+  Vorsprung 1.5: gefunden+richtig 86.5 %, falsch 2.8 %, Fehlalarme/Szene 0.39

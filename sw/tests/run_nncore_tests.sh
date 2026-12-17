@@ -50,7 +50,7 @@ if [ "$n_in" = 784 ]; then
     check "info (camera)"   "feed off"          "$BIN" info
     check "cam status"      "camera   : CAM1"   "$BIN" cam status
     check "cam exposure"    "exposure 300 rows" "$BIN" cam exposure 300
-    check "cam status timing" "480 rows = 41.7 ms (86.9 us per row, rows binned 2x, skipped 4x), gain 0x0d; sensor frame 506 rows = 22.7 fps" "$BIN" cam status
+    check "cam status timing" "480 rows = 27.8 ms (57.9 us per row, rows binned 2x, skipped 4x), gain 0x0d; sensor frame 506 rows = 34.1 fps at 37.5 MHz" "$BIN" cam status
     check "cam reg"         "= 0x1801"          "$BIN" cam reg 0
     check "cam levels"      "levels manual: black 100, white 3000" "$BIN" cam levels 100 3000
     check "cam watch"       "frame 2: digit"    "$BIN" cam watch -n 2

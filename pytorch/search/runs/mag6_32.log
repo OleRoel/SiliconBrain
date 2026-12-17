@@ -1,0 +1,9 @@
+mag: c1 8 -> 6, c2 32 -> 32, seed 1
+  behalten c1 [2, 3, 4, 5, 6, 7], c2 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+  epoch 1: loss 0.1055 (50 s)
+  epoch 2: loss 0.0966 (98 s)
+  epoch 3: loss 0.0933 (149 s)
+  epoch 4: loss 0.0905 (201 s)
+  epoch 5: loss 0.0883 (254 s)
+  epoch 6: loss 0.0869 (308 s)
+Q8.8: camera_test 95.90 %, val Ziffern 89.16 %, Hintergrund 98.97 %

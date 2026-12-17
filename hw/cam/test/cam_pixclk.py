@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH AdditionRef-siliconbrain-output-exception
 """Measure the camera and the whole-image search at a faster sensor pixel clock.
 
-Sets the MT9P001's PLL over I2C at run time (no new bitstream, nothing is flashed), for every
+Sets the MT9P001's PLL over I2C at run time (no new bitstream, nothing is flashed; cam_nn's own
+clock is 37.5 MHz), for every
 clock of --clocks with the same sheet in front of the camera, and records
     signal     frame rate, 640x480 geometry, lost frames, block levels
     image      noise and outlier pixels over --grabs whole frames (an outlier is far from the
@@ -38,7 +39,7 @@ import numpy as np
 # MT9P001 registers
 PLL_CTRL, PLL_CFG1, PLL_CFG2 = 0x10, 0x11, 0x12
 SHUT_HI, SHUT_LO, GAIN = 0x08, 0x09, 0x35
-PLL_POWER, PLL_USE = 0x0051, 0x0053
+PLL_OFF, PLL_POWER, PLL_USE = 0x0050, 0x0051, 0x0053
 # PIXCLK in MHz -> (M, N, P1): 25 MHz / N * M / P1; VCO = 25 / N * M within 180 .. 360 MHz
 PLLS = {25.0: None, 31.25: (20, 2, 8), 37.5: (18, 2, 6), 43.75: (21, 2, 6), 50.0: (16, 2, 4)}
 MAX_ROWS = 480                     # a longer exposure would lower the frame rate
@@ -83,27 +84,34 @@ def gain_value(code):
     return (code & 0x3F) / 8 * (2 if code & 0x40 else 1) * (1 + ((code >> 8) & 0x7F) / 8)
 
 
-def pll_off(b, ctrl0):
-    if b.reg(PLL_CTRL) != ctrl0:
-        b.reg(PLL_CTRL, PLL_POWER)                     # bypass first, then power down
-        b.reg(PLL_CTRL, ctrl0)
+def set_pll(b, ctrl, cfg1, cfg2):
+    """PLL registers: bypass first, set, lock, then use (or power down)."""
+    b.reg(PLL_CTRL, PLL_POWER)
+    b.reg(PLL_CFG1, cfg1)
+    b.reg(PLL_CFG2, cfg2)
+    time.sleep(0.01)                                   # lock time: 1 ms
+    b.reg(PLL_CTRL, ctrl)
+
+
+def pixclk(base):
+    """Pixel clock in MHz of the starting point."""
+    if not base["pll"] & 2:
+        return 25.0
+    return 25.0 / ((base["cfg1"] & 0x3F) + 1) * (base["cfg1"] >> 8) / ((base["cfg2"] & 0x1F) + 1)
 
 
 def set_clock(b, clock, base):
     """Pixel clock, then exposure and gain for the light of the starting point."""
-    pll_off(b, base["pll"])
     if PLLS[clock]:
         m, n, p1 = PLLS[clock]
-        b.reg(PLL_CTRL, PLL_POWER)
-        b.reg(PLL_CFG1, m << 8 | (n - 1))
-        b.reg(PLL_CFG2, p1 - 1)
-        time.sleep(0.01)                               # lock time: 1 ms
-        b.reg(PLL_CTRL, PLL_USE)
-    f = clock / 25.0
+        set_pll(b, PLL_USE, m << 8 | (n - 1), p1 - 1)
+    else:
+        set_pll(b, PLL_OFF, base["cfg1"], base["cfg2"])
+    f = clock / pixclk(base)
     rows, code = base["rows"], base["gain"]
     g = gain_value(code)
     if f != 1:
-        rows = max(base["rows"], min(MAX_ROWS, round(base["rows"] * f)))
+        rows = max(1, min(MAX_ROWS, round(base["rows"] * f)))
         code, g = gain_code(gain_value(base["gain"]) * base["rows"] * f / rows)
     b.reg(SHUT_HI, rows >> 16)
     b.reg(SHUT_LO, rows & 0xFFFF)
@@ -113,9 +121,7 @@ def set_clock(b, clock, base):
 
 
 def restore(b, base):
-    pll_off(b, base["pll"])
-    b.reg(PLL_CFG1, base["cfg1"])
-    b.reg(PLL_CFG2, base["cfg2"])
+    set_pll(b, base["pll"], base["cfg1"], base["cfg2"])
     b.reg(SHUT_HI, base["rows"] >> 16)
     b.reg(SHUT_LO, base["rows"] & 0xFFFF)
     b.reg(GAIN, base["gain"])
@@ -227,8 +233,6 @@ def main():
 
     base = {"pll": b.reg(PLL_CTRL), "cfg1": b.reg(PLL_CFG1), "cfg2": b.reg(PLL_CFG2),
             "rows": b.reg(SHUT_HI) << 16 | b.reg(SHUT_LO), "gain": b.reg(GAIN)}
-    if base["pll"] & 2:
-        sys.exit("the sensor PLL is already in use: 'nncore cam reinit' first")
     print("start:", ", ".join(f"{k} 0x{v:04x}" for k, v in base.items()))
     rows = []
     try:
