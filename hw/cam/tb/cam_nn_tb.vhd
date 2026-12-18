@@ -41,9 +41,9 @@ architecture sim of cam_nn_tb is
     end function;
 
     constant CLK_PERIOD : time := 1 sec / CLK_HZ;
-    -- sensor PLL for 50 MHz: XCLKIN / 2 * M / 4, XCLKIN = clk / 4 (100 MHz) or clk / 6 (120 MHz)
-    constant PLL1 : natural := 256 * sel(CLK_HZ > 100_000_000, 20, 16) + 1;
-    constant PIX_PERIOD : time := 20.1 ns;    -- ~50 MHz, phase drifts against clk
+    -- sensor PLL for 75 MHz: XCLKIN / 2 * M / 4, XCLKIN = clk / 4 (100 MHz) or clk / 6 (120 MHz)
+    constant PLL1 : natural := 256 * sel(CLK_HZ > 100_000_000, 30, 24) + 1;
+    constant PIX_PERIOD : time := 13.4 ns;    -- ~75 MHz, phase drifts against clk
     constant VCLK_PERIOD : time := 39.683 ns; -- 25.2 MHz video clock (HDMI not checked here)
     constant FULL    : boolean  := BLOCK_LOG2 = 4;
     constant B       : positive := 2 ** BLOCK_LOG2;
@@ -791,10 +791,10 @@ begin
                and regs(16#23#) = x"0033", "window / binning registers");
         expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)),
                "SHUTTER_WIDTH_LOWER = 0x" & to_hstring(regs(16#09#)));
-        expect(regs(16#35#) = x"000D", "GLOBAL_GAIN = 0x" & to_hstring(regs(16#35#)));
+        expect(regs(16#35#) = x"0011", "GLOBAL_GAIN = 0x" & to_hstring(regs(16#35#)));
         expect(regs(16#20#) = x"C040", "READ_MODE_2 = 0x" & to_hstring(regs(16#20#)));
         expect(regs(16#10#) = x"0053" and regs(16#11#) = std_logic_vector(to_unsigned(PLL1, 16)) and regs(16#12#) = x"0003",
-               "sensor PLL registers (50 MHz)");
+               "sensor PLL registers (75 MHz)");
 
         -- Host I2C access through the I2C register
         cam_wr(R_I2C, x"00350018");                       -- write reg 0x35 = 0x0018
@@ -1161,7 +1161,7 @@ begin
                 wait for 1 us;
             end loop;
             expect(d(0) = '1' and d(1) = '1' and d(2) = '0', "REINIT: STATUS = 0x" & to_hstring(d));
-            expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)) and regs(16#35#) = x"000D"
+            expect(regs(16#09#) = std_logic_vector(to_unsigned(SHUTTER, 16)) and regs(16#35#) = x"0011"
                    and regs(16#10#) = x"0053" and regs(16#11#) = std_logic_vector(to_unsigned(PLL1, 16)) and regs(16#12#) = x"0003",
                    "REINIT: sensor registers not configured again");
         end if;

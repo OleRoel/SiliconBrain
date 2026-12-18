@@ -8,8 +8,8 @@
 --             reset or CTRL.REINIT, then d5m_i2c_config (640x480, exposure
 --             SHUTTER rows, READ_MODE_2 = 0xC040: rows and columns mirrored
 --             like the Terasic demos; ROW_MODE 0x0013: rows binned 2x (not
---             4x), GAIN 0x0D makes up for the shorter exposure; PIXCLK
---             50 MHz from the sensor's PLL, 45 fps) and host register
+--             4x), GAIN 0x11 makes up for the shorter exposure; PIXCLK
+--             75 MHz from the sensor's PLL, 68 fps) and host register
 --             access through I2C
 --   d5m_frame_stats : lines, pixels, frame counter, frame period
 --   d5m_gray28      : PIXCLK domain, 448x448 centre -> 28x28 block sums
@@ -143,11 +143,11 @@ entity cam_nn is
         -- waits in clk cycles: the times given are those at 120 MHz, longer at 100 MHz
         RESET_CYCLES   : positive := 120_000;     -- sensor reset, 1 ms
         POWERUP_CYCLES : positive := 6_000_000;   -- 50 ms until the first I2C access
-        SHUTTER        : natural  := 480;         -- exposure in rows (20.8 ms at 43.4 us per row)
+        SHUTTER        : natural  := 480;         -- exposure in rows (13.9 ms at 29.0 us per row)
         READ_MODE_2    : natural  := 16#C040#;    -- sensor reg 0x20: mirror rows + columns
         ROW_MODE       : natural  := 16#0013#;    -- sensor reg 0x22: rows bin 2x + skip 4x
-        GAIN           : natural  := 16#000D#;    -- sensor reg 0x35: 1.625x
-        PIXCLK_HZ      : natural  := 50_000_000;  -- XCLKIN / PLL_N * M / PLL_P1 (45 fps); 0: PLL off, XCLKIN
+        GAIN           : natural  := 16#0011#;    -- sensor reg 0x35: 2.125x
+        PIXCLK_HZ      : natural  := 75_000_000;  -- XCLKIN / PLL_N * M / PLL_P1 (68 fps); 0: PLL off, XCLKIN
         PLL_N          : positive := 2;
         PLL_P1         : positive := 4;
         X0             : natural  := 96;          -- 448x448 window in 640x480

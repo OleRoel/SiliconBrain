@@ -26,7 +26,7 @@ uv run python search/scripts/hw_model.py search/runs/mag6_32.pt search/grabs/rea
 Build the core from the repository root with
 `make bitstream CORE=stream CLK_MHZ=120 ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--in-beat 2 --pe 6,18,32,11 --simd 9,9,6,4"`
 (`--in-beat 2`: two pixels per cycle; 162 DSP blocks; a full sheet of 2607 windows takes 9.1 ms, so
-every camera frame is searched, 45 per second with the sensor at 50 MHz). `nn/silicon-brain.cabal`
+every camera frame is searched, 68 per second with the sensor at 75 MHz). `nn/silicon-brain.cabal`
 requires the versions this needs: fixfold >= 0.3 (`--in-beat 2`) and fixfold-blocks >= 0.1.5
 (overlapping runs, below).
 

@@ -70,9 +70,9 @@ into a 28×28 network input in the fabric, writes it into the core's free input 
 the core. The HPS only reads results.
 
 1. **Sensor** (`d5m_i2c_config`): 640×480 from the full 2560×1920 array, columns binned 4×, rows
-   binned 2× and skipped 4× (register `0x22 = 0x0013`), gain 1.625×, exposure 480 rows, rows and
-   columns mirrored. `PIXCLK` 50 MHz from the sensor's PLL (25 MHz `XCLKIN` / 2 · 16 / 4;
-   with a 120 MHz system clock 20 / 2 · 20 / 4).
+   binned 2× and skipped 4× (register `0x22 = 0x0013`), gain 2.125×, exposure 480 rows, rows and
+   columns mirrored. `PIXCLK` 75 MHz from the sensor's PLL (25 MHz `XCLKIN` / 2 · 24 / 4;
+   with a 120 MHz system clock 20 / 2 · 30 / 4).
 2. **Block sums** (`d5m_gray28`, `PIXCLK` domain): the centre 448×448 pixels as 28×28 sums of
    16×16 blocks, accumulated while the pixels arrive, with the frame's minimum and maximum; handed
    to the 100 MHz domain through a two-bank dual-clock RAM.
@@ -107,13 +107,16 @@ while skipping rows without binning (33.4 fps) lets thin strokes of small digits
 two points (all at a `PIXCLK` of 25 MHz). Processing one window is not the limit: the feeder needs
 about 0.3 ms per frame and the core 9.3 µs (MLP) or 12.2 µs (CNN).
 
-The sensor's PLL raises `PIXCLK` to 50 MHz: 45 fps. At run time 25, 37.5 and 50 MHz were compared
+The sensor's PLL raises `PIXCLK` to 75 MHz: 68 fps (50 MHz and 45 fps until 2026-12-18). At run time 25, 37.5 and 50 MHz were compared
 on one sheet (`hw/cam/test/cam_pixclk.py`, 100 searches each): no outlier pixels, the same noise
 and the same digits at every clock, with the ring light making up for the shorter row (43.4 µs
 instead of 86.9) by more exposure rows alone. In dim light the longest exposure at the full frame
-rate is half of that at 25 MHz. The whole-image search (`hw/cam/rtl/cam_search.vhd`) keeps up: 9.1 ms
-for a full sheet of 2607 windows at a system clock of 120 MHz, against 22 ms per frame. In 60 s on
-the board, 2746 frames arrived and 2745 searches ended (2026-12-17). Until then it took 24.7 ms and the sensor ran at 37.5 MHz;
+rate is half of that at 25 MHz. On 2026-12-18 75 MHz was compared with 50 MHz the same way: 68.3 fps,
+no outlier pixels in 8 frames, 19 of 19 digits and no false alarm in 100 searches, every frame searched;
+with at most 480 exposure rows (29.0 µs each) the gain went from 1.625× to 2.125×, and the noise from
+0.24 to 0.30 %. The whole-image search (`hw/cam/rtl/cam_search.vhd`) keeps up: 9.1 ms
+for a full sheet of 2607 windows at a system clock of 120 MHz, against 14.7 ms per frame. In 60 s on
+the board at 50 MHz, 2746 frames arrived and 2745 searches ended (2026-12-17). Until then it took 24.7 ms and the sensor ran at 37.5 MHz;
 the core's two-pixel input, the search's second output buffer and its wider read of the image
 pyramid (eight blocks per cycle), the faster system clock and overlapping windows made the difference
 (`pytorch/search/README.md`).

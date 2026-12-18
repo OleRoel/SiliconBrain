@@ -127,7 +127,7 @@ The first epoch is about 5 s slower (data conversion and LLVM compilation).
 | Clash simulation (`make sim`) | bit-exact on all 23 MNIST golden vectors (5 synthetic edge cases with saturation and tied outputs, one image per class, first 8 test images), driven with pipelined bus traffic (next image written and previous results read while busy), about 10 s |
 | Core alone on A5EB013BB23BE4SCS, 64 lanes (`make check-core`) | 3,794 ALMs (8 %), 593,728 block-memory bits, 32 DSP blocks, +4.3 ns setup slack at 100 MHz |
 | Full GHRD build with camera + HDMI preview, 64 lanes (`make timing`, all 4 corners, 2026-11-02) | nn_core: setup ≥ +3.95 ns, hold ≥ +0.054 ns. cam_0: setup ≥ +2.65 ns, hold ≥ +0.007 ns. Whole design: 14,675 ALMs (31 %), 206 RAM blocks (58 %), 35 DSP blocks; hold ≥ 0.000 ns. The 0.000 ns hold paths are inside Intel's HPS bridge adapters (`sm_hps`/`sm_mpfe`, f2sdram), where the fitter adds delay only until hold is just met; that is passing |
-| Camera block `cam_0` | 2,023 ALMs, 44 M20K, 3 DSP blocks; the HDMI preview is 1,015 ALMs and 40 M20K of it (frame buffer 39, result copy 1). Standalone `make check-cam`: 2,000 ALMs, +3.12 / +0.093 ns. Worst setup path: the half-cycle falling-edge input capture at the 96 MHz PIXCLK constraint (actual PIXCLK 37.5 MHz) |
+| Camera block `cam_0` | 2,023 ALMs, 44 M20K, 3 DSP blocks; the HDMI preview is 1,015 ALMs and 40 M20K of it (frame buffer 39, result copy 1). Standalone `make check-cam`: 2,000 ALMs, +3.12 / +0.093 ns. Worst setup path: the half-cycle falling-edge input capture at the 96 MHz PIXCLK constraint (actual PIXCLK 75 MHz) |
 | Camera simulation (`make cam-sim`) | `cam_nn` + real nn_core: 6 frames with 2×2 blocks and 2 frames with the real 640×480 / 16×16 geometry classified bit-exact against `golden.txt`; HDMI: ADV7513 setup and re-setup, 5 video frames timing-checked, 2 screens pixel-exact against a model. About 10 min with GHDL 6.0, less with Questa |
 | Latency, 64 lanes | 930 cycles, **9.3 µs** per MNIST inference at 100 MHz (1 lane: 51,186 cycles, 0.51 ms) |
 | `nncore` on the board, network `0xcaf88a6b` | **97.58 %** on 10,000 MNIST test images, 10000/10000 bit-exact vs. the software reference (`0x94bd002a`: 97.19 %, Haskell network `0xcc6ba8e2`: 96.65 %) |
@@ -307,7 +307,7 @@ camera (`docs/design.md`, "Camera pipeline" and "Test bench with an iPad").
 
 ```mermaid
 flowchart TD
-    S["MT9P001, 640x480 Bayer\n50 MHz PIXCLK, 45 fps"] --> G["d5m_gray28 (PIXCLK domain)\ncentre 448x448, 16x16 block sums, min/max\n2-bank dual-clock RAM + frame toggle"]
+    S["MT9P001, 640x480 Bayer\n75 MHz PIXCLK, 68 fps"] --> G["d5m_gray28 (PIXCLK domain)\ncentre 448x448, 16x16 block sums, min/max\n2-bank dual-clock RAM + frame toggle"]
     G --> F["cam_nn_feeder (100 MHz)\ninvert, stretch to 0..255\nv / 252.45 + 0.01 in Q8.8"]
     F -->|"Avalon-MM master: 392 x INPUT_PACKED, START"| N["nn_core_0"]
     F --> R["cam_0 registers\ndigit, scores, 28x28 image copy"]
@@ -339,8 +339,8 @@ flowchart TD
   reads a consistent snapshot.
 - **Sensor setup:** 25 MHz `XCLKIN` (100 MHz / 4; 20 MHz at `CLK_MHZ=120`), 1 ms reset, then I²C: chip ID, 640×480 (2560×1920
   window, 4× skip, columns binned 4×, rows 2×), rows and columns mirrored (reg `0x20 = 0xC040`,
-  like the Terasic demos), an exposure of 480 rows and the sensor's PLL for a `PIXCLK` of 50 MHz
-  (45 fps; `docs/design.md`, "Frame rate"). Exposure and any other sensor register can
+  like the Terasic demos), an exposure of 480 rows and the sensor's PLL for a `PIXCLK` of 75 MHz
+  (68 fps; `docs/design.md`, "Frame rate"). Exposure and any other sensor register can
   be changed at run time over the I2C register.
 
 ```sh

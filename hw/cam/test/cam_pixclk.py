@@ -4,7 +4,7 @@
 """Measure the camera and the whole-image search at a faster sensor pixel clock.
 
 Sets the MT9P001's PLL over I2C at run time (no new bitstream, nothing is flashed; cam_nn's own
-clock is 50 MHz), for every
+clock is 75 MHz), for every
 clock of --clocks with the same sheet in front of the camera, and records
     signal     frame rate, 640x480 geometry, lost frames, block levels
     image      noise and outlier pixels over --grabs whole frames (an outlier is far from the
@@ -40,7 +40,7 @@ import numpy as np
 PLL_CTRL, PLL_CFG1, PLL_CFG2 = 0x10, 0x11, 0x12
 SHUT_HI, SHUT_LO, GAIN = 0x08, 0x09, 0x35
 PLL_OFF, PLL_POWER, PLL_USE = 0x0050, 0x0051, 0x0053
-CLOCKS = (25.0, 31.25, 37.5, 43.75, 50.0)                    # PIXCLK in MHz
+CLOCKS = (25.0, 31.25, 37.5, 43.75, 50.0, 75.0)               # PIXCLK in MHz
 MAX_ROWS = 480                     # a longer exposure would lower the frame rate
 OUTLIER = 40                       # of 1023, and at least 8 sigma
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersist=120",

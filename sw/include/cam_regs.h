@@ -170,7 +170,7 @@ static inline double mt9p001_xclkin_hz(double clk_hz)
     return clk_hz / (2 * half);
 }
 
-/* PIXCLK from the PLL registers: XCLKIN, or XCLKIN / N * M / P1 (cam_nn: 50 MHz) */
+/* PIXCLK from the PLL registers: XCLKIN, or XCLKIN / N * M / P1 (cam_nn: 75 MHz) */
 static inline double mt9p001_pixclk_hz(double xclkin_hz, unsigned ctrl, unsigned cfg1, unsigned cfg2)
 {
     if (!(ctrl & 2u)) return xclkin_hz;
@@ -181,7 +181,8 @@ static inline double mt9p001_pixclk_hz(double xclkin_hz, unsigned ctrl, unsigned
  * 2 * max(320 + max(HB, HBmin), 41 + 346 (row_bin + 1) + 99), HBmin = 346 (row_bin + 1) + 64 + 40 / (col_bin + 1).
  * Rows bin 4x: 3556 (142.2 us at 25 MHz), bin 2x: 2172 (86.9 us), only skipped: 1480 (59.2 us);
  * frame rates 13.9 / 22.7 / 33.4 fps measured 2026-11-23. Bin 2x at 37.5 MHz: 57.9 us,
- * 34.1 fps; at 50 MHz 43.4 us, 45.5 fps (measured 2026-12-17). */
+ * 34.1 fps; at 50 MHz 43.4 us, 45.5 fps (measured 2026-12-17);
+ * at 75 MHz 29.0 us, 68.3 fps (measured 2026-12-18). */
 static inline unsigned mt9p001_row_pclk(unsigned hblank, unsigned row_mode, unsigned col_mode)
 {
     unsigned rb = (row_mode >> 4) & 3u, cb = (col_mode >> 4) & 3u;

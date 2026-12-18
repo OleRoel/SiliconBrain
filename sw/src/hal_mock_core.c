@@ -101,7 +101,7 @@ static double mock_clk_hz(void)
     return s ? atof(s) : 100e6;
 }
 
-/* MT9P001 frame time (cam_regs.h): 29 ms with the cam_nn defaults */
+/* MT9P001 frame time (cam_regs.h): 15 ms with the cam_nn defaults */
 static double cam_frame_s(const cam_model *m)
 {
     unsigned long sw = (unsigned long)m->sensor[MT9P001_SHUTTER_UPPER] << 16 | m->sensor[MT9P001_SHUTTER_LOWER];
@@ -122,9 +122,9 @@ static void cam_sensor_init(cam_model *m)
     m->sensor[MT9P001_ROW_MODE] = 0x0013;
     m->sensor[MT9P001_COL_MODE] = 0x0033;
     m->sensor[MT9P001_SHUTTER_LOWER] = 480;
-    m->sensor[MT9P001_GAIN] = 0x000D;
+    m->sensor[MT9P001_GAIN] = 0x0011;
     m->sensor[MT9P001_PLL_CTRL] = 0x0053;
-    m->sensor[MT9P001_PLL_CFG1] = (uint16_t)((unsigned)(50e6 * 8 / mt9p001_xclkin_hz(mock_clk_hz())) << 8 | 1u);
+    m->sensor[MT9P001_PLL_CFG1] = (uint16_t)((unsigned)(75e6 * 8 / mt9p001_xclkin_hz(mock_clk_hz())) << 8 | 1u);
     m->sensor[MT9P001_PLL_CFG2] = 0x0003;
 }
 
