@@ -22,6 +22,7 @@
 --   INFERENZEN/BILD   how many such inferences fit into one camera frame
 library ieee;
 use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 package hdmi_layout_pkg is
     constant H_ACTIVE : natural := 640;
@@ -137,19 +138,30 @@ package hdmi_layout_pkg is
     type digits_t is array (0 to 9) of natural range 0 to 9;   -- decimal, digit 0 = ones
 
     -- the value rows as the hardware formats them (hdmi_preview, testbench model):
-    --   cycles c of nn_core at 100 MHz, in us, three digits: "d,dd us" (c < 1000),
+    --   cycles c of nn_core, in units of 10 ns (to_10ns; 100 MHz: c itself), in us, three digits: "d,dd us" (c < 1000),
     --   "dd,d us", "ddd us" (c < 100000), else "--- us"; 0: "-"
-    --   frame period p in clk cycles, in ms: "d,dd ms" (p < 10^6), "dd,d ms",
+    --   frame period p, in units of 10 ns likewise, in ms: "d,dd ms" (p < 10^6), "dd,d ms",
     --   "ddd ms" (p < 10^8), else "--- ms"; 0: "-"
     --   n = floor(p / c), left-aligned without leading zeros, up to 7 digits (else "---");
     --   "-" if c or p is 0. c and p are saturated at 2^30 - 1 first.
     function fmt_time(d : digits_t; v_zero : boolean; scale : natural; unit : glyph_t) return value_t;
     function fmt_count(d : digits_t; v_zero : boolean) return value_t;
 
+    -- cycles of a clock of clk_hz (at least 100 MHz) in units of 10 ns, rounded down
+    function to_10ns(c : unsigned(29 downto 0); clk_hz : positive) return unsigned;
+
     function glyph_bit(g, row, col : natural) return std_logic;
 end package hdmi_layout_pkg;
 
 package body hdmi_layout_pkg is
+    function to_10ns(c : unsigned(29 downto 0); clk_hz : positive) return unsigned is
+        constant K : natural := integer(65536.0 * 1.0e8 / real(clk_hz));
+        variable p : unsigned(46 downto 0);
+    begin
+        p := c * to_unsigned(K, 17);
+        return p(45 downto 16);
+    end function;
+
     function glyph_bit(g, row, col : natural) return std_logic is
         variable bits : std_logic_vector(4 downto 0);
     begin
@@ -157,8 +169,8 @@ package body hdmi_layout_pkg is
         return bits(4 - col);
     end function;
 
-    -- scale: position of the unit's decimal point in d (2 for us from 100 MHz
-    -- cycles, 5 for ms); the three leading digits from d(scale + 2) down
+    -- scale: position of the unit's decimal point in d (2 for us from units
+    -- of 10 ns, 5 for ms); the three leading digits from d(scale + 2) down
     function fmt_time(d : digits_t; v_zero : boolean; scale : natural; unit : glyph_t) return value_t is
         variable v : value_t := (others => G_SPACE);
         variable top : natural := 0;    -- index of the leading nonzero digit

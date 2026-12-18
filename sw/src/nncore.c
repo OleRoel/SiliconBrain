@@ -30,6 +30,7 @@
 #endif
 
 #include "cam_regs.h"
+#include "clock.h"
 #include "cam_scale.h"
 #include "nn_core_regs.h"
 #include "nn_hal.h"
@@ -172,7 +173,7 @@ static void print_outputs(const core_t *c, const int32_t *out, uint32_t argmax, 
     }
     printf("  argmax=%u", argmax);
     if (verbose)
-        printf("  cycles=%u (%.1f us @ 100 MHz)", cycles, cycles / 100.0);
+        printf("  cycles=%u (%.1f us @ %.0f MHz)", cycles, cycles * 1e6 / fabric_clock_hz(), fabric_clock_hz() / 1e6);
     printf("\n");
 }
 
@@ -387,7 +388,7 @@ static int cmd_mnist(core_t *c, int argc, char **argv)
     double secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
     printf("accuracy %.2f%% (%ld/%ld)\n", 100.0 * m.correct / m.total, m.correct, m.total);
     printf("fpga compute %.1f us/inference, end-to-end %.1f us/inference (%s, incl. CSV parsing%s)\n",
-           (double)m.cyc_sum / m.total / 100.0, secs * 1e6 / m.total,
+           (double)m.cyc_sum / m.total * 1e6 / fabric_clock_hz(), secs * 1e6 / m.total,
            serial ? "serial" : "pipelined", have_ref ? " and reference check" : "");
     if (have_ref)
         printf("bit-exact vs. software reference: %ld/%ld images (%ld mismatches)\n",
@@ -756,12 +757,13 @@ static void cam_print_timing(nn_hal *h, const char *prefix, long shutter)
     long pc = cam_i2c(h, 1, MT9P001_PLL_CTRL, 0), p1 = cam_i2c(h, 1, MT9P001_PLL_CFG1, 0);
     long p2 = cam_i2c(h, 1, MT9P001_PLL_CFG2, 0);
     if (hb < 0 || vb < 0 || rm < 0 || cm < 0 || g < 0 || pc < 0 || p1 < 0 || p2 < 0) { printf("%s%ld rows\n", prefix, shutter); return; }
-    double pix = mt9p001_pixclk_hz((unsigned)pc, (unsigned)p1, (unsigned)p2);
+    double xclk = mt9p001_xclkin_hz(fabric_clock_hz());
+    double pix = mt9p001_pixclk_hz(xclk, (unsigned)pc, (unsigned)p1, (unsigned)p2);
     double row_s = mt9p001_row_pclk((unsigned)hb, (unsigned)rm, (unsigned)cm) / pix;
     unsigned long rows = mt9p001_frame_rows((unsigned)vb, (unsigned long)shutter);
     printf("%s%ld rows = %.1f ms (%.1f us per row, rows binned %ldx, skipped %ldx), gain 0x%02lx; "
-           "sensor frame %lu rows = %.1f fps at %.1f MHz\n", prefix, shutter, shutter * row_s * 1e3, row_s * 1e6,
-           ((rm >> 4) & 3) + 1, (rm & 7) + 1, g, rows, 1.0 / (rows * row_s), pix / 1e6);
+           "sensor frame %lu rows = %.1f fps at %.1f MHz (XCLKIN %.1f)\n", prefix, shutter, shutter * row_s * 1e3, row_s * 1e6,
+           ((rm >> 4) & 3) + 1, (rm & 7) + 1, g, rows, 1.0 / (rows * row_s), pix / 1e6, xclk / 1e6);
 }
 
 static void cam_status(nn_hal *h, uint64_t base)
@@ -779,7 +781,7 @@ static void cam_status(nn_hal *h, uint64_t base)
     }
     printf("frames   : %u x %u%s, %.1f fps, %u seen, %u complete (16-bit counters)\n",
            geom & 0xFFFFu, geom >> 16, (st & CAM_ST_GEOM_OK) ? "" : " (expected 640 x 480)",
-           ft ? 100e6 / ft : 0.0, fr & 0xFFFFu, fr >> 16);
+           ft ? fabric_clock_hz() / ft : 0.0, fr & 0xFFFFu, fr >> 16);
     if (smax / (double)CAM_BLOCK_SAMPLES >= CAM_SATURATED)
         printf("warning  : white saturated (brightest block %.0f of 4095): 'nncore cam autoexposure'\n",
                smax / (double)CAM_BLOCK_SAMPLES);
@@ -802,7 +804,7 @@ static void cam_status(nn_hal *h, uint64_t base)
     uint32_t nc = nn_hal_read32(h, CAM_REG_NN_CYCLES);
     if (nc && ft)
         printf("timing   : inference %.2f us (%u cycles), camera frame %.1f ms: %u inferences per frame"
-               " (HDMI info box)\n", nc / 100.0, nc, ft / 1e5, ft / nc);
+               " (HDMI info box)\n", nc * 1e6 / fabric_clock_hz(), nc, ft * 1e3 / fabric_clock_hz(), ft / nc);
     else
         printf("timing   : no camera inference yet (HDMI info box shows \"-\")\n");
     char last[48];
@@ -1178,7 +1180,7 @@ static int cam_search(core_t *c, nn_hal *h, int argc, char **argv)
         return 0;
     }
     printf("search %u: %u windows through the network in %.1f ms, %u detection(s)\n", seq,
-           CAM_SEARCH_RUN(info), cyc / 1e5, CAM_SEARCH_N(info));
+           CAM_SEARCH_RUN(info), cyc * 1e3 / fabric_clock_hz(), CAM_SEARCH_N(info));
     static const unsigned block[5] = {24, 16, 8, 4, 2};
     for (uint32_t k = 0; k < CAM_SEARCH_MAX_DETS; k++) {
         if (!(da[k] & CAM_DET_VALID)) continue;

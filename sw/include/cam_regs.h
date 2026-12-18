@@ -28,7 +28,7 @@
 #define CAM_REG_I2C        0x010u /* W: [31] read, [23:16] reg, [15:0] value; R: [15:0] data, [16] NACK, [31] busy */
 #define CAM_REG_GEOMETRY   0x014u /* RO  [15:0] pixels per line, [31:16] lines per frame */
 #define CAM_REG_FRAMES     0x018u /* RO  [15:0] frames seen, [31:16] frames with a complete window */
-#define CAM_REG_FRAME_TIME 0x01Cu /* RO  100 MHz cycles between the last two frames */
+#define CAM_REG_FRAME_TIME 0x01Cu /* RO  clk cycles (CLK_HZ) between the last two frames */
 #define CAM_REG_SUM_MIN    0x020u /* RO  smallest 16x16 block sum of the last complete frame */
 #define CAM_REG_SUM_MAX    0x024u /* RO  largest */
 #define CAM_REG_BLACK      0x028u /* RW  manual level for ink (block sum) */
@@ -68,6 +68,7 @@
 #define CAM_REG_DET_INDEX     0x084u /* RW  [5:0] list entry for DET_A / DET_B */
 #define CAM_REG_DET_A         0x088u /* RO  [31] valid, [30:28] level, [27:24] digit, [21:11] cy, [10:0] cx */
 #define CAM_REG_DET_B         0x08Cu /* RO  [16:0] margin, Q8.8 */
+#define CAM_REG_CLK_HZ        0x090u /* RO  frequency of the block's clock (0 on older images: 100 MHz) */
 #define CAM_SEARCH_N(i)       ((i) & 0x7Fu)
 #define CAM_SEARCH_BUSY       (1u << 8)
 #define CAM_SEARCH_MISMATCH   (1u << 9)
@@ -160,20 +161,27 @@
 #define MT9P001_PLL_CTRL      0x10 /* [1] use the PLL, [0] power it */
 #define MT9P001_PLL_CFG1      0x11 /* [15:8] M, [5:0] N - 1 */
 #define MT9P001_PLL_CFG2      0x12 /* [4:0] P1 - 1 */
-#define MT9P001_XCLKIN_HZ     25e6 /* 100 MHz / 4 */
 
-/* PIXCLK from the PLL registers: XCLKIN, or XCLKIN / N * M / P1 (cam_nn: 37.5 MHz) */
-static inline double mt9p001_pixclk_hz(unsigned ctrl, unsigned cfg1, unsigned cfg2)
+/* XCLKIN as cam_nn makes it: the block's clock by an even number, at most 25 MHz */
+static inline double mt9p001_xclkin_hz(double clk_hz)
 {
-    if (!(ctrl & 2u)) return MT9P001_XCLKIN_HZ;
-    return MT9P001_XCLKIN_HZ / ((cfg1 & 0x3Fu) + 1u) * (cfg1 >> 8) / ((cfg2 & 0x1Fu) + 1u);
+    unsigned half = 1;
+    while (clk_hz / (2 * half) > 25e6) half++;
+    return clk_hz / (2 * half);
+}
+
+/* PIXCLK from the PLL registers: XCLKIN, or XCLKIN / N * M / P1 (cam_nn: 50 MHz) */
+static inline double mt9p001_pixclk_hz(double xclkin_hz, unsigned ctrl, unsigned cfg1, unsigned cfg2)
+{
+    if (!(ctrl & 2u)) return xclkin_hz;
+    return xclkin_hz / ((cfg1 & 0x3Fu) + 1u) * (cfg1 >> 8) / ((cfg2 & 0x1Fu) + 1u);
 }
 
 /* Row time in PIXCLKs for the 640-column output (MT9P001 data sheet, frame timing):
  * 2 * max(320 + max(HB, HBmin), 41 + 346 (row_bin + 1) + 99), HBmin = 346 (row_bin + 1) + 64 + 40 / (col_bin + 1).
  * Rows bin 4x: 3556 (142.2 us at 25 MHz), bin 2x: 2172 (86.9 us), only skipped: 1480 (59.2 us);
  * frame rates 13.9 / 22.7 / 33.4 fps measured 2026-11-23. Bin 2x at 37.5 MHz: 57.9 us,
- * 34.1 fps (measured 2026-12-17). */
+ * 34.1 fps; at 50 MHz 43.4 us, 45.5 fps (measured 2026-12-17). */
 static inline unsigned mt9p001_row_pclk(unsigned hblank, unsigned row_mode, unsigned col_mode)
 {
     unsigned rb = (row_mode >> 4) & 3u, cb = (col_mode >> 4) & 3u;

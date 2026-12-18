@@ -28,11 +28,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "clock.h"
 #include "net.h"
 #include "nn_core_regs.h"
 #include "nn_hal.h"
 
-#define CLOCK_MHZ 100.0 /* nn_core's clock (CYCLES counts it) */
 #define MAX_CPUS 16
 
 typedef struct {
@@ -385,9 +385,9 @@ int main(int argc, char **argv)
     }
     double us_bus = best_bus / im.n;
     uint32_t cycles = rd(&core, NNC_REG_CYCLES);
-    double us_core = cycles / CLOCK_MHZ;
+    double us_core = cycles * 1e6 / fabric_clock_hz();
     printf("FPGA nn_core, compute   : %8.2f us/inference  (%u cycles at %.0f MHz, CYCLES register)\n",
-           us_core, cycles, CLOCK_MHZ);
+           us_core, cycles, fabric_clock_hz() / 1e6);
     printf("FPGA nn_core, from HPS  : %8.2f us/inference  (driven from CPU %d over the lightweight bridge,\n"
            "                                               next image written while one computes)\n",
            us_bus, fpga_cpu);

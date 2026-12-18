@@ -3,9 +3,9 @@
 # TRDB-D5M camera on GPIO1 (cam_0 in qsys_top, hw/cam/rtl/cam_nn.vhd).
 # Added to the GHRD project by quartus/build_ghrd.sh.
 #
-# PIXCLK = 37.5 MHz (sensor PLL, XCLKIN 25 MHz), constrained for the sensor
+# PIXCLK = 50 MHz (sensor PLL, XCLKIN 25 or 20 MHz), constrained for the sensor
 # maximum of 96 MHz like hw/cam/syn/cam_test.sdc. The PIXCLK logic reaches
-# the 100 MHz system clock only through toggle handshakes with hold
+# the system clock only through toggle handshakes with hold
 # registers and a dual-clock RAM (d5m_gray28.vhd, d5m_frame_stats.vhd), so
 # the clock is cut from all others (a single -group means "from everything").
 create_clock -name d5m_pixclk -period 10.416 [get_ports {GPIO1_D[0]}]

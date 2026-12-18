@@ -4,7 +4,7 @@
 """Measure the camera and the whole-image search at a faster sensor pixel clock.
 
 Sets the MT9P001's PLL over I2C at run time (no new bitstream, nothing is flashed; cam_nn's own
-clock is 37.5 MHz), for every
+clock is 50 MHz), for every
 clock of --clocks with the same sheet in front of the camera, and records
     signal     frame rate, 640x480 geometry, lost frames, block levels
     image      noise and outlier pixels over --grabs whole frames (an outlier is far from the
@@ -40,8 +40,7 @@ import numpy as np
 PLL_CTRL, PLL_CFG1, PLL_CFG2 = 0x10, 0x11, 0x12
 SHUT_HI, SHUT_LO, GAIN = 0x08, 0x09, 0x35
 PLL_OFF, PLL_POWER, PLL_USE = 0x0050, 0x0051, 0x0053
-# PIXCLK in MHz -> (M, N, P1): 25 MHz / N * M / P1; VCO = 25 / N * M within 180 .. 360 MHz
-PLLS = {25.0: None, 31.25: (20, 2, 8), 37.5: (18, 2, 6), 43.75: (21, 2, 6), 50.0: (16, 2, 4)}
+CLOCKS = (25.0, 31.25, 37.5, 43.75, 50.0)                    # PIXCLK in MHz
 MAX_ROWS = 480                     # a longer exposure would lower the frame rate
 OUTLIER = 40                       # of 1023, and at least 8 sigma
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersist=120",
@@ -93,17 +92,29 @@ def set_pll(b, ctrl, cfg1, cfg2):
     b.reg(PLL_CTRL, ctrl)
 
 
+def pll(clock, xclk):
+    """(M, N, P1) for PIXCLK = XCLKIN / N * M / P1 (MHz), None without the PLL: XCLKIN / N
+    at most 13.5, VCO = XCLKIN / N * M within 180 .. 360."""
+    if clock == xclk:
+        return None
+    for p1 in range(1, 129):
+        m = clock * p1 * 2 / xclk
+        if m == int(m) and 16 <= m <= 255 and 180 <= clock * p1 <= 360:
+            return int(m), 2, p1
+    raise RuntimeError(f"no PLL setting for {clock} MHz from {xclk} MHz")
+
+
 def pixclk(base):
     """Pixel clock in MHz of the starting point."""
     if not base["pll"] & 2:
-        return 25.0
-    return 25.0 / ((base["cfg1"] & 0x3F) + 1) * (base["cfg1"] >> 8) / ((base["cfg2"] & 0x1F) + 1)
+        return base["xclk"]
+    return base["xclk"] / ((base["cfg1"] & 0x3F) + 1) * (base["cfg1"] >> 8) / ((base["cfg2"] & 0x1F) + 1)
 
 
 def set_clock(b, clock, base):
     """Pixel clock, then exposure and gain for the light of the starting point."""
-    if PLLS[clock]:
-        m, n, p1 = PLLS[clock]
+    if pll(clock, base["xclk"]):
+        m, n, p1 = pll(clock, base["xclk"])
         set_pll(b, PLL_USE, m << 8 | (n - 1), p1 - 1)
     else:
         set_pll(b, PLL_OFF, base["cfg1"], base["cfg2"])
@@ -214,7 +225,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sheet", required=True, help="name for the result files")
     ap.add_argument("--digits", required=True, help="all digits on the sheet, any order ('' = none)")
-    ap.add_argument("--clocks", default="25,37.5,50", help=f"MHz, of {', '.join(f'{c:g}' for c in PLLS)}")
+    ap.add_argument("--clocks", default="25,37.5,50", help=f"MHz, of {', '.join(f'{c:g}' for c in CLOCKS)}")
     ap.add_argument("--samples", type=int, default=100)
     ap.add_argument("--grabs", type=int, default=8)
     ap.add_argument("--board", default="terasic@192.168.1.100")
@@ -222,8 +233,8 @@ def main():
     ap.add_argument("--out", type=Path, default=Path("build/cam_pixclk"))
     a = ap.parse_args()
     clocks = [float(c) for c in a.clocks.split(",")]
-    if any(c not in PLLS for c in clocks):
-        ap.error(f"clocks: {', '.join(f'{c:g}' for c in PLLS)}")
+    if any(c not in CLOCKS for c in clocks):
+        ap.error(f"clocks: {', '.join(f'{c:g}' for c in CLOCKS)}")
     if not re.fullmatch(r"[\w-]+", a.sheet) or not re.fullmatch(r"\d*", a.digits):
         ap.error("--sheet: letters, digits, _ and -; --digits: only digits")
     if a.samples < 1 or a.grabs < 3:
@@ -234,6 +245,8 @@ def main():
     base = {"pll": b.reg(PLL_CTRL), "cfg1": b.reg(PLL_CFG1), "cfg2": b.reg(PLL_CFG2),
             "rows": b.reg(SHUT_HI) << 16 | b.reg(SHUT_LO), "gain": b.reg(GAIN)}
     print("start:", ", ".join(f"{k} 0x{v:04x}" for k, v in base.items()))
+    m = re.search(r"XCLKIN ([\d.]+)", b.run(f"{b.nn} cam status"))
+    base["xclk"] = float(m[1]) if m else 25.0           # 20 with a 120 MHz system clock
     rows = []
     try:
         for i, c in enumerate(clocks + clocks[:1]):

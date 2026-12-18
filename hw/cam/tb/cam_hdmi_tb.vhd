@@ -35,13 +35,14 @@ use work.hdmi_layout_pkg.all;
 entity cam_hdmi_tb is
     generic(
         GOLDEN : string := "../../../nn/generated/golden.txt";
+        CLK_HZ : positive := 100_000_000;
         PPM    : string := "hdmi_frame.ppm"
     );
 end entity cam_hdmi_tb;
 
 architecture sim of cam_hdmi_tb is
-    constant CLK_PERIOD  : time := 10 ns;        -- 100 MHz
-    constant PIX_PERIOD  : time := 26.6 ns;      -- ~37.5 MHz, drifts against clk
+    constant CLK_PERIOD  : time := 1 sec / CLK_HZ;
+    constant PIX_PERIOD  : time := 20.1 ns;      -- ~50 MHz, drifts against clk
     constant VCLK_PERIOD : time := 39.683 ns;    -- 25.2 MHz
     constant NP      : positive := 640;
     constant NL      : positive := 480;
@@ -174,7 +175,7 @@ begin
 
     dut : entity work.cam_nn
         generic map(
-            CLK_HZ => 100_000_000, I2C_HZ => 1_000_000, RESET_CYCLES => 100,
+            CLK_HZ => CLK_HZ, I2C_HZ => 1_000_000, RESET_CYCLES => 100,
             POWERUP_CYCLES => 1000, SHUTTER => 480, X0 => X0, Y0 => Y0,
             BLOCK_LOG2 => 4, GEOM_PIXELS => NP, GEOM_LINES => NL, FRAC => 8,
             HDMI_I2C_HZ => 1_000_000, HDMI_POWERUP => 2000, HDMI_POLL => HDMI_POLL,
@@ -348,6 +349,12 @@ begin
             return d;
         end function;
 
+        -- cycles in units of 10 ns, as the hardware rounds them
+        function t10(c : integer) return integer is
+        begin
+            return to_integer(to_10ns(to_unsigned(c, 30), CLK_HZ));
+        end function;
+
         function text(v : value_t) return string is
             constant CH : string(1 to 30) := "0123456789-? ,/umsABDEFIKLMNRZ";
             variable t : string(1 to INFO_VCH);
@@ -445,8 +452,8 @@ begin
         loop
             wait on cap_req;
             errs := 0;
-            e_vals(0) := fmt_time(digits(e_cyc), e_cyc = 0, 2, G_MU);
-            e_vals(1) := fmt_time(digits(e_per), e_per = 0, 5, G_SM);
+            e_vals(0) := fmt_time(digits(t10(e_cyc)), e_cyc = 0, 2, G_MU);
+            e_vals(1) := fmt_time(digits(t10(e_per)), e_per = 0, 5, G_SM);
             if e_cyc = 0 or e_per = 0 then
                 e_vals(2) := fmt_count(digits(0), true);
             else

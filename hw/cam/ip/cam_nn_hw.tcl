@@ -37,7 +37,7 @@ add_fileset_file d5m_levels.vhd      VHDL PATH ../rtl/d5m_levels.vhd
 add_fileset_file cam_search.vhd      VHDL PATH ../rtl/cam_search.vhd
 add_fileset_file cam_nn.vhd          VHDL PATH ../rtl/cam_nn.vhd TOP_LEVEL_FILE
 
-# --- clock / reset (same 100 MHz as nn_core and the LWH2F bridge) -------------
+# --- clock / reset (the same as nn_core and the LWH2F bridge) -------------
 add_interface clock clock end
 set_interface_property clock clockRate 100000000
 add_interface_port clock clk clk Input 1

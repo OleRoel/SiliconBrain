@@ -24,20 +24,34 @@ uv run python search/scripts/hw_model.py search/runs/mag6_32.pt search/grabs/rea
 ```
 
 Build the core from the repository root with
-`make bitstream CORE=stream ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--pe 6,18,32,11 --simd 9,9,3,2"`
-(fixfold >= 0.2 for the grouped layer; 81 DSP blocks; a full sheet of 2651 windows takes 24.7 ms,
-so every camera frame is searched, 34 per second with the sensor at 37.5 MHz).
+`make bitstream CORE=stream CLK_MHZ=120 ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--in-beat 2 --pe 6,18,32,11 --simd 9,9,6,4"`
+(`--in-beat 2`, two pixels per cycle, needs fixfold >= 0.3, which `nn/silicon-brain.cabal` requires;
+162 DSP blocks; a full sheet of 2605 windows takes 11.1 ms, so every camera frame is searched, 45 per
+second with the sensor at 50 MHz).
 
 `cam_search` starts a window only when the core is idle, so the time per window follows the
-core's **latency**, not its throughput (796 to 800 cycles in every row below). It depends on the folds
-of the last layer (`mag6_32`, the first three layers unchanged):
+core's **latency**, not its throughput. With two pixels per cycle the latency is 443 cycles
+(throughput 402) instead of 861. `cam_search` then needs two output buffers: with one, normalising a
+window and writing it to the core wait for each other (about 800 cycles per window). Windows without ink are
+not free either: each is read to find that out, and after a run of them the core waits. So the pyramid
+(`d5m_levels`) returns eight neighbouring blocks per cycle, 112 cycles per window, and four window buffers
+hold a reserve. On r010 (2387 of 4209 windows through the network) the testbench counts 1,165,741 cycles;
+with four blocks per cycle (196 per window) and two window buffers it was 1,371,043, and a full sheet took
+15.3 ms on the board. The wider read costs 19 M20K blocks (328 of 358 in the whole design).
+
+`CLK_MHZ=120` raises the system clock from 100 MHz (setup slack +0.50 ns, so there is little room above
+it): the same sheet takes 11.1 instead of 13.4 ms. The sensor's clock, the times on the HDMI panel and
+those `nncore` prints follow the clock (register `CLK_HZ`).
+
+With one pixel per cycle (`--pe 6,18,32,P --simd 9,9,3,S`, 81 DSP blocks with the folds used until
+2026-12-17) the latency depends on the folds of the last layer:
 
 | last layer | multipliers there | latency | full sheet on the board |
 |---|---|---|---|
 | pe 1, simd 16 | 16 | 1331 cycles | 35.2 ms (2555 windows) |
 | pe 11, simd 1 | 11 | 1100 cycles | |
 | pe 1, simd 32 | 32 | 1080 cycles | |
-| **pe 11, simd 2** (in use) | 22 | 861 cycles | 24.7 ms (2651 windows) |
+| pe 11, simd 2 | 22 | 861 cycles | 24.7 ms (2651 windows) |
 | pe 11, simd 4 | 44 | 837 cycles | |
 | pe 11, simd 8 | 88 | 833 cycles | |
 
@@ -55,7 +69,7 @@ of the last layer (`mag6_32`, the first three layers unchanged):
 | `data/real17.npz`, `real14.npz` | 108 real digits (1/7 sheet) and 342 (all-digits sheet), from `real_glyphs.py` |
 | `data/real_bal.npz` | training set: `real17` three times plus `real14`, so that both sheets weigh about the same |
 | `scripts/export_dct_sep.py` | ONNX export of a `--dct1` network as depthwise 3 x 3 (fixed basis) + 1 x 1 |
-| `runs/mag6_32.*` | the network on the board (flash since 2026-12-17): `realdct8` pruned by weight magnitude to 6 + 32 channels and fine-tuned (`scripts/prune_search.py`, seed 1), hash 0xa6e8a0b6; real sheets 106/107 with 20 false alarms; 81 DSP blocks, 861 cycles |
+| `runs/mag6_32.*` | the network on the board (flash since 2026-12-17): `realdct8` pruned by weight magnitude to 6 + 32 channels and fine-tuned (`scripts/prune_search.py`, seed 1), hash 0xa6e8a0b6; real sheets 106/107 with 20 false alarms; 162 DSP blocks, 443 cycles |
 | `runs/realdct8.*` | the previous network ([8,32] with DCT, hash 0x5d9b7079 of `realdct8_sep.onnx`, `STREAM_ARGS="--pe 8,24,32,11 --simd 9,9,4,2"`: 104 DSP blocks, 861 cycles) with training log and evaluation (margin 1.5): real sheets 105/107 with 20 false alarms |
 | `runs/realbal8.*` | the previous [8,32] network (hash 0xb0e98159, 1292 cycles, 162 DSP blocks; 104/107, 25 false alarms) |
 | `runs/realc8_32.*` | the previous [8,32] network (hash 0xa2759678; only the 1/7 sheet: 99/107 real digits vs 104/107) |
@@ -105,8 +119,8 @@ the C search (~11 ms; the camera's 1080p frames take ~50 ms), 4 frames/s in Pyth
 
 A port of `hw_model.py` with fixfold's C target of the same ONNX as the FPGA core (`net.c`,
 hash `0x5d9b7079`): levels, contrast stretch, network and merge in integers, bit-exact. The
-windows run on all cores with OpenMP: fixfold >= 0.2.1 (the version `nn/silicon-brain.cabal`
-asks for) declares the buffers of `net.c` `FIXFOLD_STATE`, and the build makes them
+windows run on all cores with OpenMP: fixfold >= 0.2.1 (`nn/silicon-brain.cabal` asks for
+>= 0.3) declares the buffers of `net.c` `FIXFOLD_STATE`, and the build makes them
 thread-local; a `net.c` of an older fixfold (`FIXFOLD=` an old checkout) runs on one thread.
 
 ```sh

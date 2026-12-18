@@ -8,7 +8,7 @@
 --   trace.txt   "argmax margin" of every window through the network, in order
 --   dets.txt    "digit level cx cy margin" of the published list, slot order
 -- 1. one frame of quads into d5m_levels, 2. every level RAM word against
--- levels.txt (read as element j = n mod 4 of a four-block read from x - j, so
+-- levels.txt (read as element j = n mod 8 of an eight-block read from x - j, so
 -- every rotation and reads over the left edge are covered), 3. a search (MIN_MARGIN, THRESHOLD as given to hw_model.py):
 -- every dbg_valid against trace.txt, the list against dets.txt.
 library ieee;
@@ -48,7 +48,7 @@ architecture sim of cam_search_tb is
     signal rd_lvl  : natural range 0 to 4;
     signal rd_y    : natural range 0 to 255;
     signal rd_x    : integer range -16 to 511;
-    signal rd_data : lv4_t;
+    signal rd_data : lv8_t;
     type nx_t is array (0 to 4) of natural;
     constant NX : nx_t := (26, 40, 80, 160, 320);
 
@@ -198,14 +198,14 @@ begin
             wait until rising_edge(clk);
             tb_lvl  <= lvn;
             tb_y    <= ad / NX(lvn);
-            tb_x    <= ad mod NX(lvn) - n mod 4;
+            tb_x    <= ad mod NX(lvn) - n mod 8;
             wait until rising_edge(clk);
             wait until rising_edge(clk);
             wait until rising_edge(clk);
-            if to_integer(rd_data(n mod 4)) /= v then
+            if to_integer(rd_data(n mod 8)) /= v then
                 if errs < 10 then
                     report "level " & integer'image(lvn) & " address " & integer'image(ad) & ": "
-                        & integer'image(to_integer(rd_data(n mod 4))) & ", expected " & integer'image(v)
+                        & integer'image(to_integer(rd_data(n mod 8))) & ", expected " & integer'image(v)
                         severity error;
                 end if;
                 errs := errs + 1;

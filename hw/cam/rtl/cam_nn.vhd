@@ -4,12 +4,12 @@
 -- pipeline, feeder, HDMI preview). Camera on GPIO1 (docs/design.md, "Board
 -- notes"), ADV7513 HDMI transmitter.
 --
---   sensor  : XCLKIN = clk / 4 (25 MHz), RESET_N low for RESET_CYCLES after
+--   sensor  : XCLKIN = clk / 4 (25 MHz; at 120 MHz clk / 6 = 20 MHz), RESET_N low for RESET_CYCLES after
 --             reset or CTRL.REINIT, then d5m_i2c_config (640x480, exposure
 --             SHUTTER rows, READ_MODE_2 = 0xC040: rows and columns mirrored
 --             like the Terasic demos; ROW_MODE 0x0013: rows binned 2x (not
 --             4x), GAIN 0x0D makes up for the shorter exposure; PIXCLK
---             37.5 MHz from the sensor's PLL, 34 fps) and host register
+--             50 MHz from the sensor's PLL, 45 fps) and host register
 --             access through I2C
 --   d5m_frame_stats : lines, pixels, frame counter, frame period
 --   d5m_gray28      : PIXCLK domain, 448x448 centre -> 28x28 block sums
@@ -121,6 +121,7 @@
 --                           [27:24] digit, [21:11] centre y, [10:0] centre x (camera px;
 --                           box size 20 * block size)
 --   0x08C DET_B         RO  [16:0] margin (Q8.8)
+--   0x090 CLK_HZ        RO  frequency of clk, which the cycle registers count
 --   The stretch threshold is THRESHOLD; CTRL bit7 SEARCH
 --   0x400 IMAGE[w]   RO  w = 0..195: pixels 4w..4w+3 in bytes 0..3, row-major 28x28,
 --                        0 = paper .. 255 = ink (what the network got, after scaling
@@ -139,15 +140,16 @@ entity cam_nn is
     generic(
         CLK_HZ         : positive := 100_000_000;
         I2C_HZ         : positive := 100_000;
-        RESET_CYCLES   : positive := 100_000;     -- sensor reset, 1 ms
-        POWERUP_CYCLES : positive := 5_000_000;   -- 50 ms until the first I2C access
-        SHUTTER        : natural  := 480;         -- exposure in rows (27.8 ms at 57.9 us per row)
+        -- waits in clk cycles: the times given are those at 120 MHz, longer at 100 MHz
+        RESET_CYCLES   : positive := 120_000;     -- sensor reset, 1 ms
+        POWERUP_CYCLES : positive := 6_000_000;   -- 50 ms until the first I2C access
+        SHUTTER        : natural  := 480;         -- exposure in rows (20.8 ms at 43.4 us per row)
         READ_MODE_2    : natural  := 16#C040#;    -- sensor reg 0x20: mirror rows + columns
         ROW_MODE       : natural  := 16#0013#;    -- sensor reg 0x22: rows bin 2x + skip 4x
         GAIN           : natural  := 16#000D#;    -- sensor reg 0x35: 1.625x
-        PLL_M          : natural  := 18;          -- PIXCLK = 25 MHz / PLL_N * PLL_M / PLL_P1 = 37.5 MHz
-        PLL_N          : positive := 2;           -- (34 fps; PLL_M = 0: PLL off, 25 MHz, 22.7 fps)
-        PLL_P1         : positive := 6;
+        PIXCLK_HZ      : natural  := 50_000_000;  -- XCLKIN / PLL_N * M / PLL_P1 (45 fps); 0: PLL off, XCLKIN
+        PLL_N          : positive := 2;
+        PLL_P1         : positive := 4;
         X0             : natural  := 96;          -- 448x448 window in 640x480
         Y0             : natural  := 16;
         BLOCK_LOG2     : positive := 4;           -- 16x16 blocks
@@ -155,9 +157,9 @@ entity cam_nn is
         GEOM_LINES     : natural  := 480;
         FRAC           : natural  := 8;           -- nn_core number format (Q8.8)
         HDMI_I2C_HZ    : positive := 100_000;
-        HDMI_POWERUP   : positive := 20_000_000;  -- 200 ms before the first ADV7513 access
-        HDMI_POLL      : positive := 25_000_000;  -- 250 ms between ADV7513 status polls
-        HDMI_HOLDOFF   : positive := 5_000_000;   -- 50 ms between INT-triggered setups
+        HDMI_POWERUP   : positive := 24_000_000;  -- 200 ms before the first ADV7513 access
+        HDMI_POLL      : positive := 30_000_000;  -- 250 ms between ADV7513 status polls
+        HDMI_HOLDOFF   : positive := 6_000_000;   -- 50 ms between INT-triggered setups
         PUBLISH_LOG2   : positive := 16           -- display state to the video side every 655 us
     );
     port(
@@ -210,7 +212,11 @@ architecture rtl of cam_nn is
     subtype sum_t is unsigned(SUM_W - 1 downto 0);
 
     -- sensor clock, reset, I2C
-    signal xdiv        : unsigned(1 downto 0) := (others => '0');
+    -- XCLKIN: clk by an even number, at most 25 MHz (the sensor takes up to 27)
+    constant XHALF     : positive := (CLK_HZ + 49_999_999) / 50_000_000;
+    constant XCLK_HZ   : positive := CLK_HZ / (2 * XHALF);
+    constant PLL_M     : natural  := PIXCLK_HZ / (XCLK_HZ / (PLL_N * PLL_P1));
+    signal xdiv        : natural range 0 to XHALF - 1 := 0;
     signal xclk        : std_logic := '0';
     signal sens_rst_n  : std_logic := '0';
     signal sens_cnt    : natural range 0 to RESET_CYCLES := 0;
@@ -283,7 +289,7 @@ architecture rtl of cam_nn is
     signal lv_y        : natural range 0 to 255;
     signal lv_x        : integer range -16 to 511;
     -- selected name only: "use cam_search_pkg.all" would make unsigned & unsigned ambiguous
-    signal lv_data     : work.cam_search_pkg.lv4_t;
+    signal lv_data     : work.cam_search_pkg.lv8_t;
     signal f_conflict  : std_logic;
     signal f_seq       : unsigned(31 downto 0);
     signal f_argmax    : unsigned(15 downto 0);
@@ -393,8 +399,12 @@ begin
     sensor : process(clk)
     begin
         if rising_edge(clk) then
-            xdiv <= xdiv + 1;
-            xclk <= xdiv(1);
+            if xdiv = XHALF - 1 then
+                xdiv <= 0;
+                xclk <= not xclk;
+            else
+                xdiv <= xdiv + 1;
+            end if;
             if reset = '1' or reinit = '1' then
                 sens_rst_n <= '0';
                 sens_cnt   <= 0;
@@ -405,6 +415,9 @@ begin
             end if;
         end if;
     end process;
+
+    assert PIXCLK_HZ = PLL_M * (XCLK_HZ / (PLL_N * PLL_P1)) and (PLL_M = 0 or PLL_M >= 16)
+        report "PIXCLK_HZ is not reachable with this CLK_HZ, PLL_N and PLL_P1" severity failure;
 
     d5m_xclkin  <= xclk;
     d5m_reset_n <= sens_rst_n;
@@ -634,7 +647,7 @@ begin
     video : entity work.hdmi_preview
         generic map(CAM_W => GEOM_PIXELS, CAM_H => GEOM_LINES, X0 => X0, Y0 => Y0,
                     WIN => GRID * 2 ** BLOCK_LOG2, BLOCK_LOG2 => BLOCK_LOG2,
-                    PUBLISH_LOG2 => PUBLISH_LOG2, N_BOX => SEARCH_DETS)
+                    PUBLISH_LOG2 => PUBLISH_LOG2, N_BOX => SEARCH_DETS, CLK_HZ => CLK_HZ)
         port map(
             clk => clk, rst => reset,
             frm_ready => frm_ready, frm_min => frm_min, frm_max => frm_max,
@@ -847,6 +860,7 @@ begin
                     when 33 => rd_reg(5 downto 0) <= std_logic_vector(to_unsigned(s_didx, 6));
                     when 34 => rd_reg <= s_deta;
                     when 35 => rd_reg <= s_detb;
+                    when 36 => rd_reg <= std_logic_vector(to_unsigned(CLK_HZ, 32));
                     when 22 => rd_reg(15 downto 0) <= std_logic_vector(g_rdata);
                                if avs_read = '1' and avs_address(8) = '0' then
                                    g_idx <= g_idx + 1;

@@ -5,7 +5,7 @@
 -- scores, and the info box with nn_core's inference time, the camera frame
 -- period and their ratio (layout and colours: hdmi_layout_pkg.vhd).
 --
--- clk domain (100 MHz):
+-- clk domain (CLK_HZ):
 --   * levels: for every frame from d5m_gray28 (frm_ready) the same stretch as
 --     cam_nn_feeder, in quad units: hi/lo = frame max/min or WHITE/BLACK,
 --     r = max(hi - lo, MIN_RANGE, 1), base = (hi - r) / 2^SHIFT and
@@ -70,7 +70,8 @@ entity hdmi_preview is
         BLOCK_LOG2   : positive := 4;      -- d5m_gray28 block size
         PUBLISH_LOG2 : positive := 16;
         N_BOX        : positive := 48;     -- search boxes (cam_search MAX_DETS, at most 64)
-        N_SLOT       : positive := 16      -- search boxes drawn on one line
+        N_SLOT       : positive := 16;     -- search boxes drawn on one line
+        CLK_HZ       : positive := 100_000_000   -- of clk, for the times in the info box
     );
     port(
         clk       : in  std_logic;
@@ -626,7 +627,7 @@ begin
                     end if;
                     if i_step = 0 then
                         i_which <= 0;
-                        i_src   <= a_cyc;
+                        i_src   <= to_10ns(a_cyc, CLK_HZ);
                         i_bcd   <= (others => (others => '0'));
                         i_step  <= 29;
                         i_st    <= IS_BCD;
@@ -663,7 +664,7 @@ begin
                     i_step <= 29;
                     if i_which = 0 then
                         i_which <= 1;
-                        i_src   <= a_per;
+                        i_src   <= to_10ns(a_per, CLK_HZ);
                         i_st    <= IS_BCD;
                     elsif i_which = 1 then
                         i_which <= 2;

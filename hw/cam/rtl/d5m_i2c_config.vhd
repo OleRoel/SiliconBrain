@@ -24,7 +24,8 @@
 -- At 25 MHz: rows binned 4x 142.2 us per row, 72 ms per frame (13.9 fps);
 -- binned 2x 86.9 us, 44 ms (22.7 fps); only skipped 59.2 us, 30 ms (33.4 fps)
 -- (all measured on the board 2026-11-23); binned 2x at 37.5 MHz 57.9 us, 29 ms
--- (34 fps, measured 2026-12-17). A shorter row collects less light
+-- (34 fps), at 50 MHz 43.4 us, 22 ms (45 fps; both measured 2026-12-17).
+-- A shorter row collects less light
 -- at the same SHUTTER, so GAIN makes up for it: 0x0D (1.625x) at bin 2x,
 -- 0x13 (2.375x) without binning. Without binning, thin strokes of small
 -- digits alias between the read rows (iPad, 1000 MNIST images: 93.5 % vs.

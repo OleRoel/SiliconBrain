@@ -16,6 +16,7 @@
 #        QUARTUS_ROOTDIR=<quartus dir> (default: from quartus_sh on PATH)
 #        WITH_CAM=0                    build without the camera (nn_core only)
 #        GHRD_OUT=<dir>                build directory (default build/ghrd; CORE=stream: build/ghrd-stream)
+#        CLK_MHZ=<MHz>                 clock of nn_core, cam_0 and the bridges (default 100, Terasic's PLL setting)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VHDL_DIR=$(realpath "${1:-$ROOT/build/vhdl/NNCore.topEntity}")
@@ -25,6 +26,7 @@ QUARTUS_ROOTDIR=${QUARTUS_ROOTDIR:-$(dirname "$(dirname "$(command -v quartus_sh
 QSYS_BIN=$(dirname "$QUARTUS_ROOTDIR")/qsys/bin
 OUT=${GHRD_OUT:-$ROOT/build/ghrd}
 WITH_CAM=${WITH_CAM:-1}
+CLK_MHZ=${CLK_MHZ:-100}
 
 [ -f "$VHDL_DIR/nn_core.vhdl" ] || { echo "no nn_core.vhdl in $VHDL_DIR - run 'make vhdl' first" >&2; exit 1; }
 [ -f "$GHRD/golden_top.qpf" ] || { echo "GHRD not found at $GHRD (set GHRD=...)" >&2; exit 1; }
@@ -101,6 +103,8 @@ if [ "$WITH_CAM" = 1 ]; then
   echo "== Packaging cam_nn from hw/cam"
   mkdir -p "$CAMDIR"
   cp -r "$ROOT/hw/cam/ip" "$ROOT/hw/cam/rtl" "$CAMDIR/"
+  # I2C dividers and power-up times count this clock
+  [ "$CLK_MHZ" = 100 ] || sed -i "s/CLK_HZ         : positive := 100_000_000/CLK_HZ         : positive := ${CLK_MHZ}_000_000/" "$CAMDIR/rtl/cam_nn.vhd"
 fi
 
 cd "$OUT"
@@ -110,6 +114,13 @@ QSF_SEARCH="ip/nn_core/;custom_ip/**/*"
 if [ "$WITH_CAM" = 1 ]; then
   SEARCH="$IPDIR/,$CAMDIR/ip/,$OUT/custom_ip/**/*,\$"
   QSF_SEARCH="ip/nn_core/;ip/cam_nn/ip/;custom_ip/**/*"
+fi
+
+if [ "$CLK_MHZ" != 100 ]; then
+  echo "== Setting the system clock to $CLK_MHZ MHz (ip/pll.ip)"
+  "$QSYS_BIN/qsys-script" --cmd="set pll_ip $OUT/ip/pll.ip; set clk_mhz $CLK_MHZ" \
+    --script="$ROOT/quartus/set_pll.tcl" --quartus-project=golden_top.qpf
+  "$QSYS_BIN/qsys-generate" ip/pll.ip --synthesis=VERILOG --quartus-project=golden_top.qpf --rev=golden_top
 fi
 
 echo "== Adding nn_core_0 to qsys_top.qsys"

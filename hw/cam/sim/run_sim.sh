@@ -42,6 +42,7 @@ else
 fi
 
 fail=0
+CLK_HZ=${CLK_HZ:-100000000}   # system clock the testbenches run cam_nn at
 # check <log>: print the result lines, fail unless PASS and no error. Metavalue
 # warnings are only tolerated inside nn_core (Clash drives don't-care RAM
 # addresses while a write port is idle); anywhere else they count as failures.
@@ -66,10 +67,10 @@ if [ "$SIM" = questa ] && command -v vsim >/dev/null 2>&1; then
     }
     sim cam_test_tb.log cam_test_tb
     if [ -n "$NNSRC" ]; then
-        sim cam_nn_tb_b2.log cam_nn_tb
+        sim cam_nn_tb_b2.log cam_nn_tb -gCLK_HZ=$CLK_HZ
         if [ "$MODE" != quick ]; then
-            sim cam_nn_tb_b16.log cam_nn_tb -gBLOCK_LOG2=4 -gN_IMAGES=1 -gQUICK=true
-            sim cam_hdmi_tb.log cam_hdmi_tb
+            sim cam_nn_tb_b16.log cam_nn_tb -gBLOCK_LOG2=4 -gN_IMAGES=1 -gQUICK=true -gCLK_HZ=$CLK_HZ
+            sim cam_hdmi_tb.log cam_hdmi_tb -gCLK_HZ=$CLK_HZ
         fi
     fi
 elif [ "$SIM" = ghdl ] && command -v ghdl >/dev/null 2>&1; then
@@ -82,10 +83,10 @@ elif [ "$SIM" = ghdl ] && command -v ghdl >/dev/null 2>&1; then
     }
     sim cam_test_tb.log cam_test_tb
     if [ -n "$NNSRC" ]; then
-        sim cam_nn_tb_b2.log cam_nn_tb
+        sim cam_nn_tb_b2.log cam_nn_tb -gCLK_HZ=$CLK_HZ
         if [ "$MODE" != quick ]; then
-            sim cam_nn_tb_b16.log cam_nn_tb -gBLOCK_LOG2=4 -gN_IMAGES=1 -gQUICK=true
-            sim cam_hdmi_tb.log cam_hdmi_tb
+            sim cam_nn_tb_b16.log cam_nn_tb -gBLOCK_LOG2=4 -gN_IMAGES=1 -gQUICK=true -gCLK_HZ=$CLK_HZ
+            sim cam_hdmi_tb.log cam_hdmi_tb -gCLK_HZ=$CLK_HZ
         fi
     fi
 else

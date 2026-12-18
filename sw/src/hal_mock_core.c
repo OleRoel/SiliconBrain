@@ -94,13 +94,20 @@ static double mono_s(void)
     return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+/* cam_0's clock; tests set another one */
+static double mock_clk_hz(void)
+{
+    const char *s = getenv("NNCORE_CLK_HZ");
+    return s ? atof(s) : 100e6;
+}
+
 /* MT9P001 frame time (cam_regs.h): 29 ms with the cam_nn defaults */
 static double cam_frame_s(const cam_model *m)
 {
     unsigned long sw = (unsigned long)m->sensor[MT9P001_SHUTTER_UPPER] << 16 | m->sensor[MT9P001_SHUTTER_LOWER];
     return mt9p001_frame_rows(m->sensor[MT9P001_VBLANK], sw)
          * mt9p001_row_pclk(m->sensor[MT9P001_HBLANK], m->sensor[MT9P001_ROW_MODE], m->sensor[MT9P001_COL_MODE])
-         / mt9p001_pixclk_hz(m->sensor[MT9P001_PLL_CTRL], m->sensor[MT9P001_PLL_CFG1], m->sensor[MT9P001_PLL_CFG2]);
+         / mt9p001_pixclk_hz(mt9p001_xclkin_hz(mock_clk_hz()), m->sensor[MT9P001_PLL_CTRL], m->sensor[MT9P001_PLL_CFG1], m->sensor[MT9P001_PLL_CFG2]);
 }
 
 /* Sensor registers after d5m_i2c_config with the cam_nn generics (sensor defaults otherwise 0). */
@@ -117,8 +124,8 @@ static void cam_sensor_init(cam_model *m)
     m->sensor[MT9P001_SHUTTER_LOWER] = 480;
     m->sensor[MT9P001_GAIN] = 0x000D;
     m->sensor[MT9P001_PLL_CTRL] = 0x0053;
-    m->sensor[MT9P001_PLL_CFG1] = 0x1201;
-    m->sensor[MT9P001_PLL_CFG2] = 0x0005;
+    m->sensor[MT9P001_PLL_CFG1] = (uint16_t)((unsigned)(50e6 * 8 / mt9p001_xclkin_hz(mock_clk_hz())) << 8 | 1u);
+    m->sensor[MT9P001_PLL_CFG2] = 0x0003;
 }
 
 /* Scene as 28x28 pixels, 0 = paper .. 255 = ink. */
@@ -375,6 +382,7 @@ static uint32_t cam_read(cam_model *m, uint32_t off)
     uint32_t video = (uint32_t)((mono_s() - m->t_open) * 60.0);
     switch (off) {
     case CAM_REG_ID:         return CAM_ID_VALUE;
+    case CAM_REG_CLK_HZ:     return (uint32_t)mock_clk_hz();
     case CAM_REG_CTRL:       return m->ctrl;
     case CAM_REG_STATUS:     return m->status | ((video >> 5) & 1u ? CAM_ST_VIDEO : 0u) | (m->cal_pend ? CAM_ST_FLAT_CAL : 0u);
     case CAM_REG_FLAT_INDEX: return m->flat_idx;

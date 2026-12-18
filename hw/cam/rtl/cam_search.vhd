@@ -14,8 +14,9 @@
 -- in this order: level 0 first, rows top to bottom, windows left to right.
 --
 -- Three stages run at the same time on different windows:
---   A  reads the 784 blocks of a window (four neighbours of a row per
---      cycle, 196 cycles) into one of two window buffers, with lo / hi = min / max of the blocks inside the
+--   A  reads the 784 blocks of a window (eight neighbours of a row per
+--      cycle, the last four of a row alone: 112 cycles) into one of NWB
+--      window buffers, with lo / hi = min / max of the blocks inside the
 --      frame. low = hi - lo < MIN_CONTRAST: the window is skipped (paper);
 --      so is one whose centre (the middle 2 CENTER_H x 2 CENTER_H blocks) has
 --      no ink: 2 (hi - lo_c) < hi - lo, lo_c = min of the centre blocks inside
@@ -25,7 +26,8 @@
 --      Otherwise r = max(hi - lo, MIN_RANGE), m = floor(255 * 2^16 / r) (ROM)
 --   B  per block d = min(hi - x, r) (0 outside the frame), v = (d * m) >> 16,
 --      0 if v < threshold, q = NORM(v) (the training normalisation, Q8.8, as
---      cam_nn_feeder 2c); two q per word into the output buffer (392 words)
+--      cam_nn_feeder 2c); two q per word into one of two output buffers
+--      (392 words each), so B fills one while C writes the other to the core
 --   C  the Avalon-MM master: writes the 392 words to nn_core's INPUT_PACKED
 --      (FILL buffer), waits until the core is idle, STARTs it, and reads the
 --      11 outputs of the previous window (still valid until the next START):
@@ -63,11 +65,11 @@ entity cam_search is
         frame_pulse  : in  std_logic;
         threshold    : in  unsigned(7 downto 0);
         min_margin   : in  unsigned(15 downto 0);
-        -- pyramid (d5m_levels): blocks x .. x + 3 of row y, two cycles after the address
+        -- pyramid (d5m_levels): blocks x .. x + 7 of row y, two cycles after the address
         lv_lvl       : out natural range 0 to 4;
         lv_y         : out natural range 0 to 255;
         lv_x         : out integer range -16 to 511;
-        lv_data      : in  lv4_t;
+        lv_data      : in  lv8_t;
         -- Avalon-MM master (nn_core)
         avm_address       : out std_logic_vector(13 downto 0);
         avm_read          : out std_logic;
@@ -104,8 +106,11 @@ architecture rtl of cam_search is
     constant GRID : positive := 28;
     constant NPIX : positive := GRID * GRID;
     constant NW   : positive := NPIX / 2;           -- packed words
-    constant NG   : positive := NPIX / 4;           -- groups of four blocks (A reads one per cycle)
-    constant GPR  : positive := GRID / 4;           -- groups per window row
+    constant GPR  : positive := (GRID + 7) / 8;     -- groups of eight blocks per window row (A reads one per
+                                                    -- cycle; the last one of a row is half outside the window)
+    constant NG   : positive := GRID * GPR;         -- groups per window
+    constant NWB  : positive := 4;                  -- window buffers
+    constant WBA  : positive := 128;                -- words per window buffer: row * GPR + group
     constant BG   : natural := 10;
     constant NOUT : natural := 11;
 
@@ -168,21 +173,21 @@ architecture rtl of cam_search is
     end function;
     constant NORM : norm_t := norm_table;
 
-    -- window buffer: two banks of 196 words, word g = blocks 4g .. 4g + 3 (11 bit
-    -- each at 11 j, bit 10 = inside the frame)
-    type wb_t is array (0 to 2 * NG - 1) of std_logic_vector(43 downto 0);
+    -- window buffers: word row * GPR + g = blocks 8g .. 8g + 7 of the row (11 bit each at
+    -- 11 j, bit 10 = inside the frame and the window)
+    type wb_t is array (0 to NWB * WBA - 1) of std_logic_vector(87 downto 0);
     signal wb           : wb_t;
     signal wb_we        : std_logic := '0';
-    signal wb_wa        : natural range 0 to 2 * NG - 1 := 0;
-    signal wb_wd        : std_logic_vector(43 downto 0) := (others => '0');
-    signal wb_ra        : natural range 0 to 2 * NG - 1 := 0;
-    signal wb_q         : std_logic_vector(43 downto 0) := (others => '0');
+    signal wb_wa        : natural range 0 to NWB * WBA - 1 := 0;
+    signal wb_wd        : std_logic_vector(87 downto 0) := (others => '0');
+    signal wb_ra        : natural range 0 to NWB * WBA - 1 := 0;
+    signal wb_q         : std_logic_vector(87 downto 0) := (others => '0');
 
-    -- output buffer: packed Q8.8 words
-    type ob_t is array (0 to NW - 1) of std_logic_vector(31 downto 0);
+    -- output buffer: two banks of NW packed Q8.8 words
+    type ob_t is array (0 to 2 * NW - 1) of std_logic_vector(31 downto 0);
     signal ob           : ob_t;
     signal ob_we        : std_logic := '0';
-    signal ob_wa        : natural range 0 to NW - 1 := 0;
+    signal ob_wa        : natural range 0 to 2 * NW - 1 := 0;
     signal ob_wd        : std_logic_vector(31 downto 0) := (others => '0');
     signal ob_ra        : natural range 0 to NW - 1;   -- C: the word ob_q holds next cycle
     signal ob_q         : std_logic_vector(31 downto 0) := (others => '0');
@@ -198,12 +203,14 @@ architecture rtl of cam_search is
     end record;
     constant PAR0 : par_t := ((others => '0'), (others => '0'), (others => '0'), 0, 0, 0);
     type par2_t is array (0 to 1) of par_t;
-    signal par          : par2_t := (PAR0, PAR0);
-    signal full         : std_logic_vector(1 downto 0) := "00";
-    signal par_ob       : par_t := PAR0;            -- window in the output buffer
-    signal ob_full      : std_logic := '0';
+    type parw_t is array (0 to NWB - 1) of par_t;
+    signal par          : parw_t := (others => PAR0);
+    signal full         : std_logic_vector(NWB - 1 downto 0) := (others => '0');
+    signal par_ob       : par2_t := (PAR0, PAR0);   -- windows in the output buffer's banks
+    signal ob_full      : std_logic_vector(1 downto 0) := "00";
+    signal obw, obr     : natural range 0 to 1 := 0; -- bank B fills / C writes to the core (or next)
     signal b_release    : std_logic := '0';         -- B has read bank bbank
-    signal c_taken      : std_logic := '0';         -- C has written the output buffer
+    signal c_taken      : std_logic := '0';         -- C has written bank 1 - obr to the core
     signal cur_par      : par_t := PAR0;            -- window being written to the core
 
     -- control
@@ -215,26 +222,28 @@ architecture rtl of cam_search is
     -- stage A
     type a_state_t is (A_IDLE, A_INIT, A_RUN, A_FIN, A_FIN2);
     signal a_st         : a_state_t := A_IDLE;
-    signal abank        : natural range 0 to 1 := 0;
+    signal abank        : natural range 0 to NWB - 1 := 0;
     signal lvl          : natural range 0 to 4 := 0;
     signal wi, wj       : natural range 0 to 255 := 0;
     signal wx0, wy0     : integer range -16 to 511 := 0;
     signal ar           : natural range 0 to GRID - 1 := 0;
     signal ac           : natural range 0 to GPR - 1 := 0;
     signal abx, aby     : integer range -16 to 1023 := 0;
-    signal aissued      : natural range 0 to NG := 0;
     signal agot         : natural range 0 to NG := 0;
     type tag_t is record
         v   : std_logic;
-        ins : std_logic_vector(3 downto 0);
-        cen : std_logic_vector(3 downto 0);         -- block in the window's centre
-        idx : natural range 0 to NG - 1;
+        ins : std_logic_vector(7 downto 0);
+        cen : std_logic_vector(7 downto 0);         -- block in the window's centre
+        idx : natural range 0 to WBA - 1;
     end record;
-    constant TAG0 : tag_t := ('0', "0000", "0000", 0);
+    constant TAG0 : tag_t := ('0', (others => '0'), (others => '0'), 0);
     type pipe_t is array (0 to 2) of tag_t;
     signal apipe        : pipe_t := (TAG0, TAG0, TAG0);
     signal lo, hi       : unsigned(9 downto 0) := (others => '0');
     signal loc          : unsigned(9 downto 0) := (others => '1');  -- min of the centre blocks
+    -- min / max / min of the centre over the eight blocks of a read
+    signal g_v          : std_logic := '0';
+    signal g_lo, g_hi, g_loc : unsigned(9 downto 0) := (others => '0');
     signal a_r          : unsigned(9 downto 0) := (others => '0');
     signal a_low        : std_logic := '0';
     signal lv_y_r       : natural range 0 to 255 := 0;
@@ -244,7 +253,10 @@ architecture rtl of cam_search is
     -- stage B
     type b_state_t is (B_IDLE, B_RUN, B_DRAIN);
     signal b_st         : b_state_t := B_IDLE;
-    signal bbank        : natural range 0 to 1 := 0;
+    signal bbank        : natural range 0 to NWB - 1 := 0;
+    signal brow         : natural range 0 to GRID - 1 := 0;      -- window row and block pair of bp
+    signal bcol         : natural range 0 to GRID / 2 - 1 := 0;
+    signal b0_s, b1_s   : natural range 0 to 3 := 0;             -- pair within the word
     signal bp           : natural range 0 to NW := 0;
     signal bpar         : par_t := PAR0;
     signal b0_v, b1_v, b2_v, b3_v, b4_v : std_logic := '0';
@@ -308,6 +320,19 @@ architecture rtl of cam_search is
     begin
         if a > b then return a; else return b; end if;
     end function;
+    function umin(a, b : unsigned) return unsigned is
+    begin
+        if a < b then return a; else return b; end if;
+    end function;
+    -- min / max of eight as a tree (three levels)
+    function min8(v : lv8_t) return unsigned is
+    begin
+        return umin(umin(umin(v(0), v(1)), umin(v(2), v(3))), umin(umin(v(4), v(5)), umin(v(6), v(7))));
+    end function;
+    function max8(v : lv8_t) return unsigned is
+    begin
+        return umax(umax(umax(v(0), v(1)), umax(v(2), v(3))), umax(umax(v(4), v(5)), umax(v(6), v(7))));
+    end function;
 begin
     -- ---- RAMs ------------------------------------------------------------------
     wb_ram : process(clk)
@@ -334,20 +359,18 @@ begin
             if ob_we = '1' then
                 ob(ob_wa) <= ob_wd;
             end if;
-            ob_q <= ob(ob_ra);
+            ob_q <= ob(obr * NW + ob_ra);
         end if;
     end process;
 
     -- ---- Stage A: read a window, min / max ----------------------------------------
     stage_a : process(clk)
         variable rin : boolean;
-        variable xin : std_logic_vector(3 downto 0);
-        variable cin : std_logic_vector(3 downto 0);
+        variable xin : std_logic_vector(7 downto 0);
+        variable cin : std_logic_vector(7 downto 0);
         variable rc  : boolean;
-        variable nlc : unsigned(9 downto 0);
         variable t   : tag_t;
-        variable v   : unsigned(9 downto 0);
-        variable nlo, nhi : unsigned(9 downto 0);
+        variable vlo, vhi, vlc : lv8_t;
         variable c   : unsigned(9 downto 0);
     begin
         if rising_edge(clk) then
@@ -356,22 +379,27 @@ begin
             t := apipe(2);
             if t.v = '1' then
                 wb_we <= '1';
-                wb_wa <= abank * NG + t.idx;
-                nlo := lo;
-                nhi := hi;
-                nlc := loc;
-                for j in 0 to 3 loop
-                    v := lv_data(j);
-                    wb_wd(11 * j + 10 downto 11 * j) <= t.ins(j) & std_logic_vector(v);
+                wb_wa <= abank * WBA + t.idx;
+                for j in 0 to 7 loop
+                    wb_wd(11 * j + 10 downto 11 * j) <= t.ins(j) & std_logic_vector(lv_data(j));
+                    vlo(j) := (others => '1');
+                    vhi(j) := (others => '0');
+                    vlc(j) := (others => '1');
                     if t.ins(j) = '1' then
-                        if v < nlo then nlo := v; end if;
-                        if v > nhi then nhi := v; end if;
+                        vlo(j) := lv_data(j);
+                        vhi(j) := lv_data(j);
                     end if;
-                    if t.cen(j) = '1' and v < nlc then nlc := v; end if;
+                    if t.cen(j) = '1' then vlc(j) := lv_data(j); end if;
                 end loop;
-                lo   <= nlo;
-                hi   <= nhi;
-                loc  <= nlc;
+                g_lo  <= min8(vlo);
+                g_hi  <= max8(vhi);
+                g_loc <= min8(vlc);
+            end if;
+            g_v <= t.v;
+            if g_v = '1' then
+                lo   <= umin(lo, g_lo);
+                hi   <= umax(hi, g_hi);
+                loc  <= umin(loc, g_loc);
                 agot <= agot + 1;
             end if;
             apipe(1 to 2) <= apipe(0 to 1);
@@ -380,8 +408,9 @@ begin
             if rst = '1' then
                 a_st   <= A_IDLE;
                 a_done <= '0';
-                full   <= "00";
+                full   <= (others => '0');
                 abank  <= 0;
+                g_v    <= '0';
                 apipe  <= (TAG0, TAG0, TAG0);
             else
                 if b_release = '1' then
@@ -406,7 +435,6 @@ begin
                             ac      <= 0;
                             abx     <= wx0;
                             aby     <= wy0;
-                            aissued <= 0;
                             agot    <= 0;
                             lo      <= (others => '1');
                             hi      <= (others => '0');
@@ -417,10 +445,10 @@ begin
                     when A_RUN =>
                         rin := aby >= 0 and aby < LNY(lvl);
                         rc := ar >= GRID / 2 - CENTER_H and ar < GRID / 2 + CENTER_H;
-                        for j in 0 to 3 loop
-                            xin(j) := b2l(rin and abx + j >= 0 and abx + j < LNX(lvl));
-                            cin(j) := xin(j) and b2l(rc and 4 * ac + j >= GRID / 2 - CENTER_H
-                                                       and 4 * ac + j < GRID / 2 + CENTER_H);
+                        for j in 0 to 7 loop
+                            xin(j) := b2l(rin and 8 * ac + j < GRID and abx + j >= 0 and abx + j < LNX(lvl));
+                            cin(j) := xin(j) and b2l(rc and 8 * ac + j >= GRID / 2 - CENTER_H
+                                                       and 8 * ac + j < GRID / 2 + CENTER_H);
                         end loop;
                         if rin then
                             lv_y_r <= aby;
@@ -428,8 +456,7 @@ begin
                             lv_y_r <= 0;
                         end if;
                         lv_x_r   <= abx;
-                        apipe(0) <= ('1', xin, cin, aissued);
-                        aissued  <= aissued + 1;
+                        apipe(0) <= ('1', xin, cin, ar * GPR + ac);
                         if ac = GPR - 1 then
                             ac   <= 0;
                             abx  <= wx0;
@@ -441,7 +468,7 @@ begin
                             end if;
                         else
                             ac  <= ac + 1;
-                            abx <= abx + 4;
+                            abx <= abx + 8;
                         end if;
 
                     when A_FIN =>                      -- wait for the last blocks
@@ -463,7 +490,7 @@ begin
                             par(abank)  <= (hi => hi, r => a_r, m => M_ROM(to_integer(a_r)),
                                             lvl => lvl, wx => wx0, wy => wy0);
                             full(abank) <= '1';
-                            abank       <= 1 - abank;
+                            if abank = NWB - 1 then abank <= 0; else abank <= abank + 1; end if;
                             n_win_run   <= n_win_run + 1;
                         end if;
                         -- next window
@@ -509,17 +536,12 @@ begin
             b2_v <= b1_v; b2_i <= b1_i;
             b3_v <= b2_v; b3_i <= b2_i;
             b4_v <= b3_v; b4_i <= b3_i;
-            b1_v <= b0_v; b1_i <= b0_i;
+            b1_v <= b0_v; b1_i <= b0_i; b1_s <= b0_s;
             b0_v <= '0';
             if b1_v = '1' then
-                -- blocks 2 b1_i and 2 b1_i + 1: half (b1_i mod 2) of word b1_i / 2
-                if b1_i mod 2 = 0 then
-                    wbe_q := wb_q(10 downto 0);
-                    wbo_q := wb_q(21 downto 11);
-                else
-                    wbe_q := wb_q(32 downto 22);
-                    wbo_q := wb_q(43 downto 33);
-                end if;
+                -- blocks 2 b1_i and 2 b1_i + 1: pair b1_s of the word
+                wbe_q := wb_q(22 * b1_s + 10 downto 22 * b1_s);
+                wbo_q := wb_q(22 * b1_s + 21 downto 22 * b1_s + 11);
                 xe := unsigned(wbe_q(9 downto 0));
                 xo := unsigned(wbo_q(9 downto 0));
                 if wbe_q(10) = '1' then
@@ -545,27 +567,37 @@ begin
             b4_vo <= vo;
             if b4_v = '1' then
                 ob_we <= '1';
-                ob_wa <= b4_i;
+                ob_wa <= obw * NW + b4_i;
                 ob_wd <= std_logic_vector(NORM(to_integer(b4_vo))) & std_logic_vector(NORM(to_integer(b4_ve)));
             end if;
 
             if rst = '1' then
                 b_st    <= B_IDLE;
                 bbank   <= 0;
-                ob_full <= '0';
+                obw     <= 0;
+                ob_full <= "00";
             else
                 if c_taken = '1' then
-                    ob_full <= '0';
+                    ob_full(1 - obr) <= '0';
                 end if;
                 case b_st is
                     when B_IDLE =>
-                        if full(bbank) = '1' and ob_full = '0' then
+                        if full(bbank) = '1' and ob_full(obw) = '0' then
                             bpar <= par(bbank);
                             bp   <= 0;
+                            brow <= 0;
+                            bcol <= 0;
                             b_st <= B_RUN;
                         end if;
                     when B_RUN =>
-                        wb_ra <= bbank * NG + bp / 2;
+                        wb_ra <= bbank * WBA + brow * GPR + bcol / 4;
+                        b0_s  <= bcol mod 4;
+                        if bcol = GRID / 2 - 1 then
+                            bcol <= 0;
+                            if brow < GRID - 1 then brow <= brow + 1; end if;
+                        else
+                            bcol <= bcol + 1;
+                        end if;
                         b0_v  <= '1';
                         b0_i  <= bp;
                         if bp = NW - 1 then
@@ -575,9 +607,10 @@ begin
                         bp <= bp + 1;
                     when B_DRAIN =>
                         if b0_v = '0' and b1_v = '0' and b2_v = '0' and b3_v = '0' and b4_v = '0' and ob_we = '0' then
-                            par_ob  <= bpar;
-                            ob_full <= '1';
-                            bbank   <= 1 - bbank;
+                            par_ob(obw)  <= bpar;
+                            ob_full(obw) <= '1';
+                            obw     <= 1 - obw;
+                            if bbank = NWB - 1 then bbank <= 0; else bbank <= bbank + 1; end if;
                             b_st    <= B_IDLE;
                         end if;
                 end case;
@@ -630,6 +663,7 @@ begin
 
             if rst = '1' then
                 c_st    <= C_IDLE;
+                obr     <= 0;
                 running <= '0';
                 m_read  <= '0';
                 m_write <= '0';
@@ -674,11 +708,11 @@ begin
                         end if;
 
                     when C_WAIT =>
-                        if ob_full = '1' and c_taken = '0' then
+                        if ob_full(obr) = '1' then
                             cw      <= 0;
-                            cur_par <= par_ob;
+                            cur_par <= par_ob(obr);
                             c_st    <= C_WR0;
-                        elsif a_done = '1' and a_st = A_IDLE and go_a = '0' and full = "00"
+                        elsif a_done = '1' and a_st = A_IDLE and go_a = '0' and full = (full'range => '0')
                               and b_st = B_IDLE then
                             c_st <= C_FINAL;
                         end if;
@@ -695,6 +729,7 @@ begin
                             if cw = NW - 1 then
                                 m_write <= '0';
                                 c_taken <= '1';
+                                obr     <= 1 - obr;
                                 rd_cmd(16#08#);             -- STATUS
                                 c_st    <= C_POLL;
                             else

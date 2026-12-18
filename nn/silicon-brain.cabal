@@ -76,9 +76,9 @@ executable clash
     , template-haskell
     -- fixfold's blocks: this pins the version whose source the VHDL build and `make sim`
     -- compile (Makefile, nn/tests/fixfold.sh --get-blocks)
-    , fixfold-blocks >= 0.1.3 && < 0.2
+    , fixfold-blocks >= 0.1.4 && < 0.2
   -- fixfold's generator (CORE=stream, unless FIXFOLD names a checkout): `cabal exec -- fixfold`
-  build-tool-depends: fixfold:fixfold >= 0.2.1 && < 0.3
+  build-tool-depends: fixfold:fixfold >= 0.3 && < 0.4
 
 -- ---------------------------------------------------------------------------
 -- Cycle-accurate simulation of the generated Clash design against the

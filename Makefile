@@ -25,7 +25,8 @@
 #   make check-core            quick Quartus synth/fit/timing of the core alone
 #   make bitstream             GHRD + nn_core + camera with HDMI preview (cam_0, hdmi_pll)
 #                              -> build/ghrd/output_files/golden_top_hps.sof
-#                              (WITH_CAM=0: without the camera block)
+#                              (WITH_CAM=0: without the camera block; CLK_MHZ, default 100:
+#                              clock of nn_core and the camera block, check 'make timing')
 #   make timing                worst setup/hold slack of the bitstream build (nn_core vs. GHRD)
 #   make sw                    cross-compile sw/build/nncore for the HPS
 #   make program               JTAG-program the board (lost on power-cycle)
@@ -340,8 +341,9 @@ endif
 check-core: vhdl
 	./quartus/check_core.sh $(VHDL_DIR)
 
+CLK_MHZ ?= 100
 bitstream: vhdl
-	WITH_CAM=$(WITH_CAM) GHRD="$(GHRD)" GHRD_OUT=$(abspath $(GHRD_DIR)) ./quartus/build_ghrd.sh $(VHDL_DIR)
+	WITH_CAM=$(WITH_CAM) CLK_MHZ=$(CLK_MHZ) GHRD="$(GHRD)" GHRD_OUT=$(abspath $(GHRD_DIR)) ./quartus/build_ghrd.sh $(VHDL_DIR)
 
 timing:
 	cd $(GHRD_DIR) && quartus_sta -t ../../quartus/timing_report.tcl

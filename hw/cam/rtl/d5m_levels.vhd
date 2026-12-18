@@ -19,8 +19,8 @@
 -- block), and on the last quad row the block's mean is written to the level
 -- RAM at by * NX + bx instead.
 -- The level RAMs are written on PIXCLK and read on clk. Each level is split
--- into four banks by block column (bx mod 4, word by * NQ + bx / 4 with
--- NQ = ceil(NX / 4)), so one read returns four neighbouring blocks of a row:
+-- into eight banks by block column (bx mod 8, word by * NQ + bx / 8 with
+-- NQ = ceil(NX / 8)), so one read returns eight neighbouring blocks of a row:
 -- rd_data(j) = block (rd_x + j, rd_y) of level rd_lvl, two clk cycles after
 -- rd_lvl / rd_y / rd_x (rd_x may be negative; blocks outside the level are
 -- undefined). There is no frame synchronisation: a reader may see blocks of
@@ -42,7 +42,7 @@ entity d5m_levels is
         rd_lvl  : in  natural range 0 to 4;
         rd_y    : in  natural range 0 to 255;
         rd_x    : in  integer range -16 to 511;
-        rd_data : out lv4_t
+        rd_data : out lv8_t
     );
 end entity d5m_levels;
 
@@ -55,24 +55,24 @@ architecture rtl of d5m_levels is
     constant NX : lv_t := (26, 40, 80, 160, 320);
     constant NY : lv_t := (20, 30, 60, 120, 240);
 
-    type q_t is array (0 to 4) of lv4_t;       -- per level: banks 0..3
+    type q_t is array (0 to 4) of lv8_t;       -- per level: banks 0..7
     signal q_lvl   : q_t := (others => (others => (others => '0')));
     signal lvl_d   : natural range 0 to 4 := 0;
-    signal rot_d   : natural range 0 to 3 := 0;
-    signal rd_r    : lv4_t := (others => (others => '0'));
+    signal rot_d   : natural range 0 to 7 := 0;
+    signal rd_r    : lv8_t := (others => (others => '0'));
 
-    -- block column c of the four read from rd_x that lies in bank k
+    -- block column c of the eight read from rd_x that lies in bank k
     function col_of(x : integer; k : natural) return integer is
     begin
-        return x + ((k - x) mod 4);
+        return x + ((k - x) mod 8);
     end function;
 begin
     -- level 4: the quads themselves
     gen_l4 : block
-        constant NQ : natural := 80;
+        constant NQ : natural := 40;
         type ram_t is array (0 to NQ * 240 - 1) of unsigned(9 downto 0);
         signal w_we : std_logic := '0';
-        signal w_k  : natural range 0 to 3 := 0;
+        signal w_k  : natural range 0 to 7 := 0;
         signal w_a  : natural range 0 to NQ * 240 - 1 := 0;
         signal w_d  : unsigned(9 downto 0) := (others => '0');
     begin
@@ -80,13 +80,13 @@ begin
         begin
             if rising_edge(pixclk) then
                 w_we <= q_we;
-                w_k  <= to_integer(q_x(1 downto 0));
-                w_a  <= to_integer(q_y) * NQ + to_integer(q_x(8 downto 2));
+                w_k  <= to_integer(q_x(2 downto 0));
+                w_a  <= to_integer(q_y) * NQ + to_integer(q_x(8 downto 3));
                 w_d  <= q_val;
             end if;
         end process;
-        gen_b : for k in 0 to 3 generate
-            signal ram : ram_t;         -- one signal per bank (an array of four was sized to 2^n)
+        gen_b : for k in 0 to 7 generate
+            signal ram : ram_t;         -- one signal per bank (an array of banks was sized to 2^n)
         begin
             l4_wb : process(pixclk)
             begin
@@ -97,14 +97,14 @@ begin
                 end if;
             end process;
             -- the address is clamped into the RAM's range (blocks outside are undefined):
-            -- with a merely guarded integer address Quartus sized the RAM to 2^15 words
+            -- with a merely guarded integer address Quartus sized the RAM to the next power of two
             l4_rb : process(clk)
                 variable c, t : integer;
                 variable a    : natural range 0 to NQ * 240 - 1;
             begin
                 if rising_edge(clk) then
                     c := col_of(rd_x, k);
-                    t := rd_y * NQ + c / 4;
+                    t := rd_y * NQ + c / 8;
                     if c >= 0 and t < NQ * 240 then a := t; else a := 0; end if;
                     q_lvl(4)(k) <= ram(a);
                 end if;
@@ -116,7 +116,7 @@ begin
         constant KL  : natural := KQ(L);
         constant NXL : natural := NX(L);
         constant NYL : natural := NY(L);
-        constant NQ  : natural := (NXL + 3) / 4;
+        constant NQ  : natural := (NXL + 7) / 8;
         constant AW  : natural := 18;          -- 144 * 1023 < 2^18
         type col_t is array (0 to NXL - 1) of unsigned(AW - 1 downto 0);
         type lv_ram_t is array (0 to NQ * NYL - 1) of unsigned(9 downto 0);
@@ -134,7 +134,7 @@ begin
         signal p_first : boolean := true;
         signal p_last  : boolean := false;
         signal r_we    : std_logic := '0';
-        signal r_k     : natural range 0 to 3 := 0;
+        signal r_k     : natural range 0 to 7 := 0;
         signal r_wa    : natural range 0 to NQ * NYL - 1 := 0;
         signal r_wd    : unsigned(9 downto 0) := (others => '0');
 
@@ -207,8 +207,8 @@ begin
                     end if;
                     if p_last then
                         r_we <= '1';
-                        r_k  <= p_bx mod 4;
-                        r_wa <= p_by * NQ + p_bx / 4;
+                        r_k  <= p_bx mod 8;
+                        r_wa <= p_by * NQ + p_bx / 8;
                         r_wd <= norm(sum);
                     else
                         col(p_bx) <= sum;
@@ -227,7 +227,7 @@ begin
             end if;
         end process;
 
-        gen_b : for k in 0 to 3 generate
+        gen_b : for k in 0 to 7 generate
             signal ram : lv_ram_t;
         begin
             lv_wb : process(pixclk)
@@ -244,7 +244,7 @@ begin
             begin
                 if rising_edge(clk) then
                     c := col_of(rd_x, k);
-                    t := rd_y * NQ + c / 4;
+                    t := rd_y * NQ + c / 8;
                     if c >= 0 and t < NQ * NYL then a := t; else a := 0; end if;
                     q_lvl(L)(k) <= ram(a);
                 end if;
@@ -252,14 +252,14 @@ begin
         end generate;
     end generate;
 
-    -- level and rotation: rd_data(j) = bank (rd_x + j) mod 4
+    -- level and rotation: rd_data(j) = bank (rd_x + j) mod 8
     rd_mux : process(clk)
     begin
         if rising_edge(clk) then
             lvl_d <= rd_lvl;
-            rot_d <= rd_x mod 4;
-            for j in 0 to 3 loop
-                rd_r(j) <= q_lvl(lvl_d)((rot_d + j) mod 4);
+            rot_d <= rd_x mod 8;
+            for j in 0 to 7 loop
+                rd_r(j) <= q_lvl(lvl_d)((rot_d + j) mod 8);
             end loop;
         end if;
     end process;

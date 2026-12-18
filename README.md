@@ -307,7 +307,7 @@ camera (`docs/design.md`, "Camera pipeline" and "Test bench with an iPad").
 
 ```mermaid
 flowchart TD
-    S["MT9P001, 640x480 Bayer\n37.5 MHz PIXCLK, 34 fps"] --> G["d5m_gray28 (PIXCLK domain)\ncentre 448x448, 16x16 block sums, min/max\n2-bank dual-clock RAM + frame toggle"]
+    S["MT9P001, 640x480 Bayer\n50 MHz PIXCLK, 45 fps"] --> G["d5m_gray28 (PIXCLK domain)\ncentre 448x448, 16x16 block sums, min/max\n2-bank dual-clock RAM + frame toggle"]
     G --> F["cam_nn_feeder (100 MHz)\ninvert, stretch to 0..255\nv / 252.45 + 0.01 in Q8.8"]
     F -->|"Avalon-MM master: 392 x INPUT_PACKED, START"| N["nn_core_0"]
     F --> R["cam_0 registers\ndigit, scores, 28x28 image copy"]
@@ -337,10 +337,10 @@ flowchart TD
   bridge. One frame takes about 0.1 ms (plus the 9.3 µs inference). The digit, the scores, the
   image copy and the core's buffer index change together (SEQ register), so `nncore cam watch`
   reads a consistent snapshot.
-- **Sensor setup:** 25 MHz `XCLKIN` (100 MHz / 4), 1 ms reset, then I²C: chip ID, 640×480 (2560×1920
+- **Sensor setup:** 25 MHz `XCLKIN` (100 MHz / 4; 20 MHz at `CLK_MHZ=120`), 1 ms reset, then I²C: chip ID, 640×480 (2560×1920
   window, 4× skip, columns binned 4×, rows 2×), rows and columns mirrored (reg `0x20 = 0xC040`,
-  like the Terasic demos), an exposure of 480 rows and the sensor's PLL for a `PIXCLK` of 37.5 MHz
-  (34 fps; `docs/design.md`, "Frame rate"). Exposure and any other sensor register can
+  like the Terasic demos), an exposure of 480 rows and the sensor's PLL for a `PIXCLK` of 50 MHz
+  (45 fps; `docs/design.md`, "Frame rate"). Exposure and any other sensor register can
   be changed at run time over the I2C register.
 
 ```sh
@@ -432,7 +432,7 @@ On the board:
 | 0x010 | I2C | W / R | W: [31] read, [23:16] register, [15:0] value; R: [15:0] value read, [16] NACK, [31] busy |
 | 0x014 | GEOMETRY | RO | [15:0] pixels per line, [31:16] lines per frame |
 | 0x018 | FRAMES | RO | [15:0] frames seen, [31:16] frames with a complete window |
-| 0x01C | FRAME_TIME | RO | 100 MHz cycles between the last two frames |
+| 0x01C | FRAME_TIME | RO | clock cycles (CLK_HZ) between the last two frames |
 | 0x020 / 0x024 | SUM_MIN / SUM_MAX | RO | darkest / brightest 16×16 block sum of the last complete frame (0…1,048,320) |
 | 0x028 / 0x02C | BLACK / WHITE | RW | manual levels (block sums) for ink (255) / paper (0) |
 | 0x030 | MIN_RANGE | RW | smallest stretch range, default 16,384 (64 per sample) |
@@ -442,7 +442,7 @@ On the board:
 | 0x040 | HDMI_I2C | W / R | ADV7513 register access. W: [31] read, [15:8] register, [7:0] value; R: [7:0] value read, [16] NACK, [31] busy |
 | 0x044 | VIDEO_FRAMES | RO | video frames sent (60 per second) |
 | 0x048 | HDMI_INFO | RO | [7:0] setups run, [15:8] ADV7513 `0x42` (bit 6 HPD, bit 5 monitor sense), [23:16] `0x41` (bit 6 powered down), [31:24] `0x3E` (bits 7:2 detected VIC); polled every 250 ms |
-| 0x064 | NN_CYCLES | RO | nn_core `CYCLES` of the last camera inference (100 MHz cycles), shown in the HDMI info box |
+| 0x064 | NN_CYCLES | RO | nn_core `CYCLES` of the last camera inference (cycles of CLK_HZ), shown in the HDMI info box as a time |
 | 0x068 | GRAB | RW | bit 0 FREEZE: keep the next complete frame in the HDMI preview buffer (320x240, (R+G+G+B)/16, 10 bit); bit 1 FROZEN (RO) |
 | 0x06C | FB_ADDR | RW | word `y*320 + x`: a write starts reading words FB_ADDR .. +2 of the preview buffer |
 | 0x070 | FB_DATA | RO | bit 31 READY; word FB_ADDR in [9:0], +1 in [19:10], +2 in [29:20] |
@@ -453,6 +453,7 @@ On the board:
 | 0x084 | DET_INDEX | RW | [5:0] entry of the list (48) for DET_A / DET_B |
 | 0x088 | DET_A | RO | bit31 valid, [30:28] level (block 24/16/8/4/2 px), [27:24] digit, [21:11] centre y, [10:0] centre x (box 20 blocks) |
 | 0x08C | DET_B | RO | [16:0] margin, Q8.8 |
+| 0x090 | CLK_HZ | RO | frequency of the block's clock, which the cycle registers count (0 on older images: 100 MHz) |
 | 0x400 + 4w | IMAGE[w] | RO | w = 0…195: pixels 4w…4w+3 in bytes 0…3, row-major 28×28, 0 = paper … 255 = ink; w = 196…200: scores, output 2k in bits 15…0 and 2k+1 in bits 31…16 (Q8.8, signed); w = 201: [31] valid, [29:25] dy, [24:20] dx (signed CENTER shift), [16] nn_core buffer, [15:0] argmax |
 
 `make cam-sim` (`hw/cam/sim/run_sim.sh`, Questa FSE or GHDL) runs `cam_test_tb` (I²C config,
