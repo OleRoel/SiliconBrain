@@ -25,22 +25,36 @@ uv run python search/scripts/hw_model.py search/runs/mag6_32.pt search/grabs/rea
 
 Build the core from the repository root with
 `make bitstream CORE=stream CLK_MHZ=120 ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--in-beat 2 --pe 6,18,32,11 --simd 9,9,6,4"`
-(`--in-beat 2`, two pixels per cycle, needs fixfold >= 0.3, which `nn/silicon-brain.cabal` requires;
-162 DSP blocks; a full sheet of 2605 windows takes 11.1 ms, so every camera frame is searched, 45 per
-second with the sensor at 50 MHz).
+(`--in-beat 2`: two pixels per cycle; 162 DSP blocks; a full sheet of 2607 windows takes 9.1 ms, so
+every camera frame is searched, 45 per second with the sensor at 50 MHz). `nn/silicon-brain.cabal`
+requires the versions this needs: fixfold >= 0.3 (`--in-beat 2`) and fixfold-blocks >= 0.1.5
+(overlapping runs, below).
 
-`cam_search` starts a window only when the core is idle, so the time per window follows the
-core's **latency**, not its throughput. With two pixels per cycle the latency is 443 cycles
+Until 2026-12-17 `cam_search` started a window only when the core was idle, so the time per window
+followed the core's **latency**, not its throughput. With two pixels per cycle the latency is 443 cycles
 (throughput 402) instead of 861. `cam_search` then needs two output buffers: with one, normalising a
 window and writing it to the core wait for each other (about 800 cycles per window). Windows without ink are
 not free either: each is read to find that out, and after a run of them the core waits. So the pyramid
-(`d5m_levels`) returns eight neighbouring blocks per cycle, 112 cycles per window, and four window buffers
-hold a reserve. On r010 (2387 of 4209 windows through the network) the testbench counts 1,165,741 cycles;
+(`d5m_levels`) returns eight neighbouring blocks per cycle, 112 cycles per window, and window buffers
+(four at first) hold a reserve. On r010 (2387 of 4209 windows through the network) the testbench counts 1,165,741 cycles;
 with four blocks per cycle (196 per window) and two window buffers it was 1,371,043, and a full sheet took
 15.3 ms on the board. The wider read costs 19 M20K blocks (328 of 358 in the whole design).
 
+Since 2026-12-18 the windows overlap. On the board a window took 512 cycles, more than the core needs:
+reading the outputs (each read takes about 7 cycles through the interconnect), merging and writing the
+next window came one after the other. Now
+
+- the core takes the next window as soon as it has read the last one (START with OVERLAP, 403 cycles
+  after the START before),
+- the 11 outputs are read in a pipeline, and a window is merged while the next one is written,
+- windows are read without a gap (113 instead of about 122 cycles each), into eight buffers.
+
+On a real frame with 2606 windows that is 1,091,217 instead of 1,336,102 cycles (testbench with a read
+latency of 7 cycles, `RDLAT`), 9.1 instead of 11.1 ms at 120 MHz, and the board measures the same two times.
+r010 takes 1,011,093 cycles (`RDLAT` 1). It costs two M20K blocks (330 of 358) and no DSP block.
+
 `CLK_MHZ=120` raises the system clock from 100 MHz (setup slack +0.50 ns, so there is little room above
-it): the same sheet takes 11.1 instead of 13.4 ms. The sensor's clock, the times on the HDMI panel and
+it): before the windows overlapped, the same sheet took 11.1 instead of 13.4 ms. The sensor's clock, the times on the HDMI panel and
 those `nncore` prints follow the clock (register `CLK_HZ`).
 
 With one pixel per cycle (`--pe 6,18,32,P --simd 9,9,3,S`, 81 DSP blocks with the folds used until

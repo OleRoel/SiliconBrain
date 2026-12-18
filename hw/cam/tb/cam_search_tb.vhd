@@ -22,7 +22,8 @@ entity cam_search_tb is
         DIR       : string  := "tb_r008";
         MARGIN    : natural := 384;
         THRESHOLD : natural := 96;
-        WAITRQ    : natural := 0        -- > 0: pseudo-random waitrequest on about 1 in WAITRQ cycles
+        WAITRQ    : natural := 0;       -- > 0: pseudo-random waitrequest on about 1 in WAITRQ cycles
+        RDLAT     : positive := 1       -- cycles from an accepted read to its data (more: an interconnect)
     );
 end entity cam_search_tb;
 
@@ -57,6 +58,10 @@ architecture sim of cam_search_tb is
     signal avm_read, avm_write : std_logic;
     signal avm_writedata, nn_rdata : std_logic_vector(31 downto 0);
     signal avm_rdv       : std_logic := '0';
+    type rdpipe_t is array (0 to RDLAT) of std_logic_vector(32 downto 0);
+    signal rdpipe        : rdpipe_t := (others => (others => '0'));   -- [32] valid
+    signal rdv1          : std_logic := '0';
+    signal m_rdata       : std_logic_vector(31 downto 0);
     signal wrq           : std_logic := '0';
     signal lfsr          : unsigned(15 downto 0) := x"ACE1";
     signal busy, mismatch : std_logic;
@@ -86,7 +91,7 @@ begin
                  threshold => to_unsigned(THRESHOLD, 8), min_margin => to_unsigned(MARGIN, 16),
                  lv_lvl => s_lvl, lv_y => s_y, lv_x => s_x, lv_data => rd_data,
                  avm_address => avm_address, avm_read => avm_read, avm_write => avm_write,
-                 avm_writedata => avm_writedata, avm_readdata => nn_rdata,
+                 avm_writedata => avm_writedata, avm_readdata => m_rdata,
                  avm_waitrequest => wrq, avm_readdatavalid => avm_rdv,
                  busy => busy, mismatch => mismatch, seq => seq, n_dets => n_dets,
                  n_run => n_run, cycles => cycles, det_idx => det_idx, det_a => det_a,
@@ -111,9 +116,16 @@ begin
     rdv : process(clk)
     begin
         if rising_edge(clk) then
-            avm_rdv <= avm_read and not wrq;
+            rdv1   <= avm_read and not wrq;
+            rdpipe(1) <= rdv1 & nn_rdata;
+            for k in 2 to RDLAT loop
+                rdpipe(k) <= rdpipe(k - 1);
+            end loop;
         end if;
     end process;
+
+    avm_rdv <= rdv1 when RDLAT = 1 else rdpipe(RDLAT - 1)(32);
+    m_rdata <= nn_rdata when RDLAT = 1 else rdpipe(RDLAT - 1)(31 downto 0);
 
     -- every window through the network against trace.txt
     trace_chk : process(clk)

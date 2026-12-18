@@ -111,11 +111,11 @@ The sensor's PLL raises `PIXCLK` to 50 MHz: 45 fps. At run time 25, 37.5 and 50 
 on one sheet (`hw/cam/test/cam_pixclk.py`, 100 searches each): no outlier pixels, the same noise
 and the same digits at every clock, with the ring light making up for the shorter row (43.4 µs
 instead of 86.9) by more exposure rows alone. In dim light the longest exposure at the full frame
-rate is half of that at 25 MHz. The whole-image search (`hw/cam/rtl/cam_search.vhd`) keeps up: 11.1 ms
-for a full sheet of 2605 windows at a system clock of 120 MHz, against 22 ms per frame. In 60 s on
+rate is half of that at 25 MHz. The whole-image search (`hw/cam/rtl/cam_search.vhd`) keeps up: 9.1 ms
+for a full sheet of 2607 windows at a system clock of 120 MHz, against 22 ms per frame. In 60 s on
 the board, 2746 frames arrived and 2745 searches ended (2026-12-17). Until then it took 24.7 ms and the sensor ran at 37.5 MHz;
 the core's two-pixel input, the search's second output buffer and its wider read of the image
-pyramid (eight blocks per cycle) and the faster system clock made the difference
+pyramid (eight blocks per cycle), the faster system clock and overlapping windows made the difference
 (`pytorch/search/README.md`).
 
 **Why scaling, not only centring.** With printed test cards, centring alone left small digits

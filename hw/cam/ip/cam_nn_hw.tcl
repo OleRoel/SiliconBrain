@@ -74,7 +74,7 @@ set_interface_property m0 burstOnBurstBoundariesOnly false
 set_interface_property m0 doStreamReads false
 set_interface_property m0 doStreamWrites false
 set_interface_property m0 linewrapBursts false
-set_interface_property m0 maximumPendingReadTransactions 1
+set_interface_property m0 maximumPendingReadTransactions 16
 set_interface_property m0 readLatency 0
 add_interface_port m0 avm_address       address       Output 14
 add_interface_port m0 avm_read          read          Output 1

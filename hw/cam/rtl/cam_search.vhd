@@ -13,7 +13,7 @@
 --   span = frame / B - 28 + 2 PAD     (search_lib.positions)
 -- in this order: level 0 first, rows top to bottom, windows left to right.
 --
--- Three stages run at the same time on different windows:
+-- Four stages run at the same time on different windows:
 --   A  reads the 784 blocks of a window (eight neighbours of a row per
 --      cycle, the last four of a row alone: 112 cycles) into one of NWB
 --      window buffers, with lo / hi = min / max of the blocks inside the
@@ -29,10 +29,15 @@
 --      cam_nn_feeder 2c); two q per word into one of two output buffers
 --      (392 words each), so B fills one while C writes the other to the core
 --   C  the Avalon-MM master: writes the 392 words to nn_core's INPUT_PACKED
---      (FILL buffer), waits until the core is idle, STARTs it, and reads the
---      11 outputs of the previous window (still valid until the next START):
---      argmax a, margin = best - second best (equal: 0). a /= 10 and margin
---      >= min_margin: a candidate, box centre ((x0 + 14) B, (y0 + 14) B),
+--      (FILL buffer), waits until the core has read the inputs of the window
+--      before (STATUS.READY) and STARTs it with OVERLAP, so two windows are in
+--      the core at a time. START k also says that window k - 2 is finished: its
+--      11 outputs are read next, one per cycle (they stay until those of k
+--      arrive, at least some 200 cycles later). STATUS is read a few
+--      words before the end of the writes: about when the core becomes READY.
+--      (A core without OVERLAP never shows READY and gets its START when idle.)
+--   D  evaluates and merges a window while C writes the next one: argmax a,
+--      margin = best - second best (equal: 0). a /= 10 and margin >= min_margin: a candidate, box centre ((x0 + 14) B, (y0 + 14) B),
 --      size 20 B, merged online: it conflicts with a listed detection if
 --      2 |dx| < max(sizes) and 2 |dy| < max(sizes); a conflicting detection
 --      with a margin >= its own, or a larger one (earlier level) with at least
@@ -109,7 +114,7 @@ architecture rtl of cam_search is
     constant GPR  : positive := (GRID + 7) / 8;     -- groups of eight blocks per window row (A reads one per
                                                     -- cycle; the last one of a row is half outside the window)
     constant NG   : positive := GRID * GPR;         -- groups per window
-    constant NWB  : positive := 4;                  -- window buffers
+    constant NWB  : positive := 8;                  -- window buffers
     constant WBA  : positive := 128;                -- words per window buffer: row * GPR + group
     constant BG   : natural := 10;
     constant NOUT : natural := 11;
@@ -205,13 +210,22 @@ architecture rtl of cam_search is
     type par2_t is array (0 to 1) of par_t;
     type parw_t is array (0 to NWB - 1) of par_t;
     signal par          : parw_t := (others => PAR0);
-    signal full         : std_logic_vector(NWB - 1 downto 0) := (others => '0');
+    signal bfree        : std_logic_vector(NWB - 1 downto 0) := (others => '1'); -- buffer not in use
+    -- the buffers with a window for B, in search order (A may skip any window after its read has
+    -- begun, so the buffers are not used in turn)
+    type bq_t is array (0 to NWB - 1) of natural range 0 to NWB - 1;
+    signal bq           : bq_t := (others => 0);
+    signal bq_h, bq_w   : natural range 0 to NWB - 1 := 0;   -- head, next free place
+    signal bq_n         : natural range 0 to NWB := 0;
+    signal b_pop        : std_logic := '0';         -- B has taken the head
     signal par_ob       : par2_t := (PAR0, PAR0);   -- windows in the output buffer's banks
     signal ob_full      : std_logic_vector(1 downto 0) := "00";
     signal obw, obr     : natural range 0 to 1 := 0; -- bank B fills / C writes to the core (or next)
     signal b_release    : std_logic := '0';         -- B has read bank bbank
     signal c_taken      : std_logic := '0';         -- C has written bank 1 - obr to the core
     signal cur_par      : par_t := PAR0;            -- window being written to the core
+    signal p1_par, p2_par : par_t := PAR0;          -- the windows started last and before it
+    signal p1_v, p2_v   : std_logic := '0';
 
     -- control
     signal running      : std_logic := '0';
@@ -220,32 +234,43 @@ architecture rtl of cam_search is
     signal mism         : std_logic := '0';
 
     -- stage A
-    type a_state_t is (A_IDLE, A_INIT, A_RUN, A_FIN, A_FIN2);
+    type a_state_t is (A_IDLE, A_INIT, A_RUN, A_DRAIN);
     signal a_st         : a_state_t := A_IDLE;
     signal abank        : natural range 0 to NWB - 1 := 0;
     signal lvl          : natural range 0 to 4 := 0;
     signal wi, wj       : natural range 0 to 255 := 0;
-    signal wx0, wy0     : integer range -16 to 511 := 0;
+    signal wx0, wy0     : integer range -16 to 511 := 0;  -- the next window
+    signal a_last       : std_logic := '0';               -- no next window
+    signal rlvl         : natural range 0 to 4 := 0;      -- the window being read
+    signal rwx, rwy     : integer range -16 to 511 := 0;
     signal ar           : natural range 0 to GRID - 1 := 0;
     signal ac           : natural range 0 to GPR - 1 := 0;
     signal abx, aby     : integer range -16 to 1023 := 0;
-    signal agot         : natural range 0 to NG := 0;
     type tag_t is record
         v   : std_logic;
         ins : std_logic_vector(7 downto 0);
         cen : std_logic_vector(7 downto 0);         -- block in the window's centre
         idx : natural range 0 to WBA - 1;
+        fst, lst : std_logic;                       -- first / last read of the window
+        bank : natural range 0 to NWB - 1;
+        lvl : natural range 0 to 4;
+        wx  : integer range -16 to 511;
+        wy  : integer range -16 to 255;
     end record;
-    constant TAG0 : tag_t := ('0', (others => '0'), (others => '0'), 0);
+    constant TAG0 : tag_t := ('0', (others => '0'), (others => '0'), 0, '0', '0', 0, 0, 0, 0);
     type pipe_t is array (0 to 2) of tag_t;
     signal apipe        : pipe_t := (TAG0, TAG0, TAG0);
     signal lo, hi       : unsigned(9 downto 0) := (others => '0');
     signal loc          : unsigned(9 downto 0) := (others => '1');  -- min of the centre blocks
     -- min / max / min of the centre over the eight blocks of a read
-    signal g_v          : std_logic := '0';
+    signal g_t          : tag_t := TAG0;
+    -- decision on a window: all its blocks are in lo / hi / loc (e1), contrast known (e2)
+    signal e1, e2       : tag_t := TAG0;
+    signal a_hi         : unsigned(9 downto 0) := (others => '0');
     signal g_lo, g_hi, g_loc : unsigned(9 downto 0) := (others => '0');
     signal a_r          : unsigned(9 downto 0) := (others => '0');
     signal a_low        : std_logic := '0';
+    signal lv_l_r       : natural range 0 to 4 := 0;
     signal lv_y_r       : natural range 0 to 255 := 0;
     signal lv_x_r       : integer range -16 to 511 := 0;
     signal n_win_run    : unsigned(15 downto 0) := (others => '0');
@@ -266,8 +291,9 @@ architecture rtl of cam_search is
     signal b4_ve, b4_vo : unsigned(7 downto 0) := (others => '0');
 
     -- stage C
-    type c_state_t is (C_IDLE, C_CHK, C_WAIT, C_WR0, C_WR1, C_WR, C_POLL, C_START, C_OUT, C_EVAL,
-                       C_MERGE, C_MERGE2, C_NEXT, C_FINAL, C_PUBLISH);
+    constant POLL_AT    : natural := NW - 3;        -- STATUS is read after this word
+    type c_state_t is (C_IDLE, C_CHK, C_WAIT, C_WR1, C_WR, C_WRP, C_POLL, C_START, C_OUT,
+                       C_FINAL, C_LAST, C_PUBLISH);
     signal c_st         : c_state_t := C_IDLE;
     signal m_addr       : std_logic_vector(13 downto 0) := (others => '0');
     signal m_read       : std_logic := '0';
@@ -276,10 +302,19 @@ architecture rtl of cam_search is
     signal m_wait       : std_logic := '0';          -- read issued, waiting for data
     signal chk_i        : natural range 0 to 2 := 0;
     signal cw           : natural range 0 to NW := 0;
-    signal prev_v       : std_logic := '0';
-    signal prev_par     : par_t := PAR0;
-    signal prev_buf     : std_logic := '0';
+    signal adv          : std_logic;                -- C puts word cw + 1 on the bus
+    signal polled       : std_logic := '0';         -- STATUS read during the writes of this window
+    signal st_wait      : std_logic := '0';         -- STATUS read issued, waiting for data
+    signal st_rdy       : std_logic := '0';         -- the core takes a START
+    signal st_fill      : std_logic := '0';         -- STATUS.FILL: buffer of the next run
+    signal st_idle      : std_logic := '0';         -- the core is idle ...
+    signal st_buf       : std_logic := '0';         -- ... and its last run used this buffer
     signal final_rd     : std_logic := '0';
+    -- stage D
+    type d_state_t is (D_IDLE, D_EVAL, D_MERGE, D_MERGE2);
+    signal d_st         : d_state_t := D_IDLE;
+    signal rx_left      : natural range 0 to NOUT := 0; -- outputs still to arrive
+    signal rx_par       : par_t := PAR0;                -- and their window
     signal oi           : natural range 0 to NOUT := 0;
     signal s_m1, s_m2   : signed(15 downto 0) := (others => '0');
     signal s_arg        : natural range 0 to NOUT - 1 := 0;
@@ -346,10 +381,13 @@ begin
     end process;
 
     -- C's read address, one word ahead of the write on the bus: the next word when that write
-    -- is taken in this cycle (back-to-back writes), else the one after the write
-    ob_ra <= 0 when c_st = C_WR0 else
-             1 when c_st = C_WR1 else
-             cw + 2 when m_write = '1' and avm_waitrequest = '0' and cw < NW - 2 else
+    -- is taken in this cycle (back-to-back writes), else the one after the write; word 0 between
+    -- two windows
+    adv   <= '1' when avm_waitrequest = '0' and (c_st = C_WRP or
+                      (c_st = C_WR and (cw /= POLL_AT or polled = '1'))) else '0';
+    ob_ra <= 1 when c_st = C_WR1 else
+             0 when c_st /= C_WR and c_st /= C_WRP else
+             cw + 2 when adv = '1' and cw < NW - 2 else
              cw + 1 when cw < NW - 1 else
              NW - 1;
 
@@ -372,14 +410,17 @@ begin
         variable t   : tag_t;
         variable vlo, vhi, vlc : lv8_t;
         variable c   : unsigned(9 downto 0);
+        variable push : boolean;
+        variable bf   : natural range 0 to NWB - 1;
     begin
         if rising_edge(clk) then
             wb_we <= '0';
+            push  := false;
             -- data of the tag in apipe(2) is on lv_data now
             t := apipe(2);
             if t.v = '1' then
                 wb_we <= '1';
-                wb_wa <= abank * WBA + t.idx;
+                wb_wa <= t.bank * WBA + t.idx;
                 for j in 0 to 7 loop
                     wb_wd(11 * j + 10 downto 11 * j) <= t.ins(j) & std_logic_vector(lv_data(j));
                     vlo(j) := (others => '1');
@@ -395,26 +436,69 @@ begin
                 g_hi  <= max8(vhi);
                 g_loc <= min8(vlc);
             end if;
-            g_v <= t.v;
-            if g_v = '1' then
-                lo   <= umin(lo, g_lo);
-                hi   <= umax(hi, g_hi);
-                loc  <= umin(loc, g_loc);
-                agot <= agot + 1;
+            g_t <= t;
+            if g_t.v = '1' then
+                if g_t.fst = '1' then
+                    lo  <= g_lo;
+                    hi  <= g_hi;
+                    loc <= g_loc;
+                else
+                    lo  <= umin(lo, g_lo);
+                    hi  <= umax(hi, g_hi);
+                    loc <= umin(loc, g_loc);
+                end if;
             end if;
+            e1   <= g_t;
+            e1.v <= g_t.v and g_t.lst;
+            c := hi - lo;
+            -- loc > hi only if no centre block lies inside the frame
+            if c < MIN_CONTRAST or (CENTER_H > 0 and
+                    2 * (to_integer(hi) - to_integer(loc)) < to_integer(c)) then
+                a_low <= '1';
+            else
+                a_low <= '0';
+            end if;
+            a_r  <= umax(c, to_unsigned(MIN_RANGE, 10));
+            a_hi <= hi;
+            e2   <= e1;
             apipe(1 to 2) <= apipe(0 to 1);
             apipe(0)      <= TAG0;
 
             if rst = '1' then
                 a_st   <= A_IDLE;
                 a_done <= '0';
-                full   <= (others => '0');
+                bfree  <= (others => '1');
+                bq_h   <= 0;
+                bq_w   <= 0;
+                bq_n   <= 0;
                 abank  <= 0;
-                g_v    <= '0';
+                g_t    <= TAG0;
+                e1     <= TAG0;
+                e2     <= TAG0;
                 apipe  <= (TAG0, TAG0, TAG0);
             else
                 if b_release = '1' then
-                    full(bbank) <= '0';      -- stage B has read the bank
+                    bfree(bbank) <= '1';     -- stage B has read the bank
+                end if;
+                if e2.v = '1' then
+                    if a_low = '0' then
+                        par(e2.bank) <= (hi => a_hi, r => a_r, m => M_ROM(to_integer(a_r)),
+                                         lvl => e2.lvl, wx => e2.wx, wy => e2.wy);
+                        bq(bq_w)  <= e2.bank;
+                        if bq_w = NWB - 1 then bq_w <= 0; else bq_w <= bq_w + 1; end if;
+                        push      := true;
+                        n_win_run <= n_win_run + 1;
+                    else
+                        bfree(e2.bank) <= '1';
+                    end if;
+                end if;
+                if b_pop = '1' then
+                    if bq_h = NWB - 1 then bq_h <= 0; else bq_h <= bq_h + 1; end if;
+                end if;
+                if push and b_pop = '0' then
+                    bq_n <= bq_n + 1;
+                elsif not push and b_pop = '1' then
+                    bq_n <= bq_n - 1;
                 end if;
                 case a_st is
                     when A_IDLE =>
@@ -425,28 +509,52 @@ begin
                             wx0    <= LOX(0);
                             wy0    <= LOY(0);
                             a_done <= '0';
+                            a_last <= '0';
                             n_win_run <= (others => '0');
                             a_st   <= A_INIT;
                         end if;
 
-                    when A_INIT =>
-                        if full(abank) = '0' then
+                    when A_INIT =>                     -- wx0, wy0 of lvl: take a buffer, then step on
+                        if bfree /= (bfree'range => '0') then
+                            bf := 0;
+                            for j in NWB - 1 downto 0 loop
+                                if bfree(j) = '1' then bf := j; end if;
+                            end loop;
+                            abank     <= bf;
+                            bfree(bf) <= '0';
                             ar      <= 0;
                             ac      <= 0;
+                            rlvl    <= lvl;
+                            rwx     <= wx0;
+                            rwy     <= wy0;
                             abx     <= wx0;
                             aby     <= wy0;
-                            agot    <= 0;
-                            lo      <= (others => '1');
-                            hi      <= (others => '0');
-                            loc     <= (others => '1');
                             a_st    <= A_RUN;
+                            if wi + 1 < LCX(lvl) then
+                                wi  <= wi + 1;
+                                wx0 <= wx0 + LST(lvl);
+                            else
+                                wi  <= 0;
+                                wx0 <= LOX(lvl);
+                                if wj + 1 < LCY(lvl) then
+                                    wj  <= wj + 1;
+                                    wy0 <= wy0 + LST(lvl);
+                                elsif lvl < 4 then
+                                    lvl <= lvl + 1;
+                                    wj  <= 0;
+                                    wx0 <= LOX(lvl + 1);
+                                    wy0 <= LOY(lvl + 1);
+                                else
+                                    a_last <= '1';
+                                end if;
+                            end if;
                         end if;
 
                     when A_RUN =>
-                        rin := aby >= 0 and aby < LNY(lvl);
+                        rin := aby >= 0 and aby < LNY(rlvl);
                         rc := ar >= GRID / 2 - CENTER_H and ar < GRID / 2 + CENTER_H;
                         for j in 0 to 7 loop
-                            xin(j) := b2l(rin and 8 * ac + j < GRID and abx + j >= 0 and abx + j < LNX(lvl));
+                            xin(j) := b2l(rin and 8 * ac + j < GRID and abx + j >= 0 and abx + j < LNX(rlvl));
                             cin(j) := xin(j) and b2l(rc and 8 * ac + j >= GRID / 2 - CENTER_H
                                                        and 8 * ac + j < GRID / 2 + CENTER_H);
                         end loop;
@@ -455,14 +563,16 @@ begin
                         else
                             lv_y_r <= 0;
                         end if;
+                        lv_l_r   <= rlvl;
                         lv_x_r   <= abx;
-                        apipe(0) <= ('1', xin, cin, ar * GPR + ac);
+                        apipe(0) <= ('1', xin, cin, ar * GPR + ac, b2l(ar = 0 and ac = 0),
+                                     b2l(ar = GRID - 1 and ac = GPR - 1), abank, rlvl, rwx, rwy);
                         if ac = GPR - 1 then
                             ac   <= 0;
-                            abx  <= wx0;
+                            abx  <= rwx;
                             aby  <= aby + 1;
                             if ar = GRID - 1 then
-                                a_st <= A_FIN;
+                                if a_last = '1' then a_st <= A_DRAIN; else a_st <= A_INIT; end if;
                             else
                                 ar <= ar + 1;
                             end if;
@@ -471,54 +581,17 @@ begin
                             abx <= abx + 8;
                         end if;
 
-                    when A_FIN =>                      -- wait for the last blocks
-                        if agot = NG then
-                            c := hi - lo;
-                            -- loc > hi only if no centre block lies inside the frame
-                            if c < MIN_CONTRAST or (CENTER_H > 0 and
-                                    2 * (to_integer(hi) - to_integer(loc)) < to_integer(c)) then
-                                a_low <= '1';
-                            else
-                                a_low <= '0';
-                            end if;
-                            a_r  <= umax(c, to_unsigned(MIN_RANGE, 10));
-                            a_st <= A_FIN2;
-                        end if;
-
-                    when A_FIN2 =>
-                        if a_low = '0' then
-                            par(abank)  <= (hi => hi, r => a_r, m => M_ROM(to_integer(a_r)),
-                                            lvl => lvl, wx => wx0, wy => wy0);
-                            full(abank) <= '1';
-                            if abank = NWB - 1 then abank <= 0; else abank <= abank + 1; end if;
-                            n_win_run   <= n_win_run + 1;
-                        end if;
-                        -- next window
-                        a_st <= A_INIT;
-                        if wi + 1 < LCX(lvl) then
-                            wi  <= wi + 1;
-                            wx0 <= wx0 + LST(lvl);
-                        else
-                            wi  <= 0;
-                            wx0 <= LOX(lvl);
-                            if wj + 1 < LCY(lvl) then
-                                wj  <= wj + 1;
-                                wy0 <= wy0 + LST(lvl);
-                            elsif lvl < 4 then
-                                lvl <= lvl + 1;
-                                wj  <= 0;
-                                wx0 <= LOX(lvl + 1);
-                                wy0 <= LOY(lvl + 1);
-                            else
-                                a_done <= '1';
-                                a_st   <= A_IDLE;
-                            end if;
+                    when A_DRAIN =>                    -- until the last window is decided
+                        if apipe(0).v = '0' and apipe(1).v = '0' and apipe(2).v = '0' and g_t.v = '0'
+                           and e1.v = '0' and e2.v = '0' then
+                            a_done <= '1';
+                            a_st   <= A_IDLE;
                         end if;
                 end case;
             end if;
         end if;
     end process;
-    lv_lvl <= lvl;
+    lv_lvl <= lv_l_r;
     lv_y   <= lv_y_r;
     lv_x   <= lv_x_r;
 
@@ -532,6 +605,7 @@ begin
         if rising_edge(clk) then
             ob_we     <= '0';
             b_release <= '0';
+            b_pop     <= '0';
             -- pipeline: b0 = RAM address, b1 = RAM data, b2 = d, b3 = d * m, b4 = v, then NORM -> ob
             b2_v <= b1_v; b2_i <= b1_i;
             b3_v <= b2_v; b3_i <= b2_i;
@@ -582,8 +656,10 @@ begin
                 end if;
                 case b_st is
                     when B_IDLE =>
-                        if full(bbank) = '1' and ob_full(obw) = '0' then
-                            bpar <= par(bbank);
+                        if bq_n /= 0 and b_pop = '0' and ob_full(obw) = '0' then
+                            bbank <= bq(bq_h);
+                            b_pop <= '1';
+                            bpar  <= par(bq(bq_h));
                             bp   <= 0;
                             brow <= 0;
                             bcol <= 0;
@@ -610,7 +686,6 @@ begin
                             par_ob(obw)  <= bpar;
                             ob_full(obw) <= '1';
                             obw     <= 1 - obw;
-                            if bbank = NWB - 1 then bbank <= 0; else bbank <= bbank + 1; end if;
                             b_st    <= B_IDLE;
                         end if;
                 end case;
@@ -639,6 +714,25 @@ begin
             m_wdata <= d;
             m_write <= '1';
         end procedure;
+        procedure rd_status is
+        begin
+            rd_cmd(16#08#);
+            st_wait <= '1';
+            st_idle <= '0';
+        end procedure;
+        -- the outputs of window w from output buffer b, to stage D
+        procedure rd_outputs(b : std_logic; w : par_t) is
+        begin
+            oi      <= 0;
+            rx_left <= NOUT;
+            rx_par  <= w;
+            rd_cmd(16#2000# + 16#800# * to_integer(unsigned'('0' & b)));
+            c_st    <= C_OUT;
+        end procedure;
+        impure function d_idle return boolean is
+        begin
+            return rx_left = 0 and d_st = D_IDLE;
+        end function;
         -- one read: command, then data; true when the data is on avm_readdata
         impure function rd_done return boolean is
         begin
@@ -668,6 +762,9 @@ begin
                 m_read  <= '0';
                 m_write <= '0';
                 m_wait  <= '0';
+                st_wait <= '0';
+                rx_left <= 0;
+                d_st    <= D_IDLE;
                 mism    <= '0';
                 seq_r   <= (others => '0');
                 npub    <= (others => '0');
@@ -699,179 +796,125 @@ begin
                                 chk_i <= 2;
                                 rd_cmd(16#18#);
                             else
-                                mism   <= '0';
-                                prev_v <= '0';
-                                dets   <= (others => DET0);
-                                go_a   <= '1';
-                                c_st   <= C_WAIT;
+                                mism    <= '0';
+                                p1_v    <= '0';
+                                p2_v    <= '0';
+                                st_wait <= '0';
+                                final_rd <= '0';
+                                dets    <= (others => DET0);
+                                go_a    <= '1';
+                                c_st    <= C_WAIT;
                             end if;
                         end if;
 
-                    when C_WAIT =>
+                    when C_WAIT =>                          -- ob_q <= ob(0)
                         if ob_full(obr) = '1' then
-                            cw      <= 0;
-                            cur_par <= par_ob(obr);
-                            c_st    <= C_WR0;
-                        elsif a_done = '1' and a_st = A_IDLE and go_a = '0' and full = (full'range => '0')
+                            c_st <= C_WR1;
+                        elsif a_done = '1' and a_st = A_IDLE and go_a = '0' and bq_n = 0
                               and b_st = B_IDLE then
                             c_st <= C_FINAL;
                         end if;
 
-                    when C_WR0 =>                           -- ob_q <= ob(0)
-                        c_st <= C_WR1;
-
                     when C_WR1 =>                           -- the first write; ob_q <= ob(1)
+                        cw      <= 0;
+                        cur_par <= par_ob(obr);
+                        polled  <= '0';
+                        st_rdy  <= '0';
                         wr_cmd(16#3000#, ob_q);
                         c_st <= C_WR;
 
                     when C_WR =>                            -- 392 INPUT_PACKED writes, one per cycle:
                         if avm_waitrequest = '0' then       -- ob_q holds word cw + 1 (ob_ra)
-                            if cw = NW - 1 then
+                            if cw = POLL_AT and polled = '0' then
+                                m_write <= '0';
+                                rd_status;
+                                polled  <= '1';
+                                c_st    <= C_WRP;
+                            elsif cw = NW - 1 then
                                 m_write <= '0';
                                 c_taken <= '1';
                                 obr     <= 1 - obr;
-                                rd_cmd(16#08#);             -- STATUS
-                                c_st    <= C_POLL;
+                                if st_rdy = '1' and d_idle then
+                                    wr_cmd(16#04#, x"00000003");   -- START, OVERLAP
+                                    c_st <= C_START;
+                                else
+                                    c_st <= C_POLL;
+                                end if;
                             else
                                 wr_cmd(16#3000# + 4 * (cw + 1), ob_q);
                                 cw <= cw + 1;
                             end if;
                         end if;
 
-                    when C_POLL =>                          -- until the core is idle
-                        if rd_done then
-                            if avm_readdata(0) = '1' then
-                                rd_cmd(16#08#);
-                            elsif final_rd = '1' then          -- no START: outputs of the last run
-                                prev_buf <= avm_readdata(2);
-                                oi       <= 0;
-                                rd_cmd(16#2000# + 16#800# * to_integer(unsigned'('0' & avm_readdata(2))));
-                                c_st     <= C_OUT;
-                            else
-                                prev_buf <= avm_readdata(2);   -- buffer of the last run
-                                wr_cmd(16#04#, x"00000001");   -- START
-                                c_st     <= C_START;
-                            end if;
-                        end if;
-
-                    when C_START =>
+                    when C_WRP =>                           -- STATUS on the bus, then the next word
                         if avm_waitrequest = '0' then
+                            wr_cmd(16#3000# + 4 * (cw + 1), ob_q);
+                            cw   <= cw + 1;
+                            c_st <= C_WR;
+                        end if;
+
+                    when C_POLL =>                          -- until the core takes a START
+                        if st_rdy = '1' then
+                            if d_idle then
+                                wr_cmd(16#04#, x"00000003");
+                                c_st <= C_START;
+                            end if;
+                        elsif st_wait = '0' then
+                            rd_status;
+                        end if;
+
+                    when C_START =>                         -- then the outputs of the window before the last:
+                        if avm_waitrequest = '0' then       -- the buffer this run will write
                             m_write <= '0';
-                            if prev_v = '1' then
-                                oi    <= 0;
-                                rd_cmd(16#2000# + 16#800# * to_integer(unsigned'('0' & prev_buf)));
-                                c_st  <= C_OUT;
+                            p2_par  <= p1_par;
+                            p2_v    <= p1_v;
+                            p1_par  <= cur_par;
+                            p1_v    <= '1';
+                            if p2_v = '1' then
+                                rd_outputs(st_fill, p2_par);
                             else
-                                c_st <= C_NEXT;
+                                c_st <= C_WAIT;
                             end if;
                         end if;
 
-                    when C_OUT =>                           -- the 11 outputs of prev
-                        if rd_done then
-                            s := signed(avm_readdata(15 downto 0));
-                            if oi = 0 then
-                                s_m1  <= s;
-                                s_m2  <= to_signed(-32768, 16);
-                                s_arg <= 0;
-                            elsif s > s_m1 then
-                                s_m2  <= s_m1;
-                                s_m1  <= s;
-                                s_arg <= oi;
-                            elsif s > s_m2 then
-                                s_m2 <= s;
-                            end if;
+                    when C_OUT =>                           -- 11 reads, one per cycle
+                        if avm_waitrequest = '0' then
                             if oi = NOUT - 1 then
-                                c_st <= C_EVAL;
+                                if final_rd = '1' then
+                                    c_st <= C_LAST;
+                                elsif ob_full(obr) = '1' then
+                                    c_st <= C_WR1;          -- ob_q <= ob(0)
+                                else
+                                    c_st <= C_WAIT;
+                                end if;
                             else
-                                oi <= oi + 1;
-                                rd_cmd(16#2000# + 16#800# * to_integer(unsigned'('0' & prev_buf))
-                                       + 4 * (oi + 1));
+                                oi     <= oi + 1;
+                                m_addr <= std_logic_vector(unsigned(m_addr) + 4);
+                                m_read <= '1';
                             end if;
                         end if;
 
-                    when C_EVAL =>
-                        mg := unsigned(resize(s_m1, 17) - resize(s_m2, 17));
-                        dbg_v <= '1';
-                        dbg_a <= to_unsigned(s_arg, 4);
-                        dbg_m <= mg;
-                        sz := to_unsigned(20 * LB(prev_par.lvl), 10);
-                        cand <= ('1', s_arg mod 10, prev_par.lvl,
-                                 to_unsigned((prev_par.wx + 14) * LB(prev_par.lvl), 11),
-                                 to_unsigned((prev_par.wy + 14) * LB(prev_par.lvl), 11),
-                                 sz, mg);
-                        if s_arg /= BG and mg >= min_margin then
-                            me    <= 0;
-                            mfree <= false;
-                            conf  <= (others => '0');
-                            c_st  <= C_MERGE;
-                        else
-                            c_st <= C_NEXT;
-                        end if;
-
-                    when C_MERGE =>                         -- one entry per cycle
-                        if dets(me).v = '1' then
-                            mx := umax(cand.size, dets(me).size);
-                            if cand.cx > dets(me).cx then dx := cand.cx - dets(me).cx;
-                            else dx := dets(me).cx - cand.cx; end if;
-                            if cand.cy > dets(me).cy then dy := cand.cy - dets(me).cy;
-                            else dy := dets(me).cy - cand.cy; end if;
-                            cfl := shift_left(resize(dx, 12), 1) < mx and shift_left(resize(dy, 12), 1) < mx;
-                        else
-                            cfl := false;
-                        end if;
-                        if cfl and (dets(me).score >= cand.score
-                                    or (dets(me).size > cand.size
-                                        and shift_left(resize(dets(me).score, 18), 1) >= cand.score)) then
-                            c_st <= C_NEXT;                 -- a stronger or larger one is listed: drop
-                        else
-                            conf(me) <= b2l(cfl);
-                            -- the first slot that is free or a conflict's
-                            if not mfree and (dets(me).v = '0' or cfl) then
-                                mfree <= true;
-                                mslot <= me;
-                            end if;
-                            -- the weakest entry (first of equal ones)
-                            if me = 0 or dets(me).score < mweak then
-                                mweak <= dets(me).score;
-                                mwk   <= me;
-                            end if;
-                            if me = MAX_DETS - 1 then
-                                c_st <= C_MERGE2;
-                            else
-                                me <= me + 1;
-                            end if;
-                        end if;
-
-                    when C_MERGE2 =>                        -- replace the conflicts, insert
-                        for e in 0 to MAX_DETS - 1 loop
-                            if conf(e) = '1' then
-                                dets(e).v <= '0';
-                            end if;
-                        end loop;
-                        if mfree then
-                            dets(mslot) <= cand;
-                        elsif mweak < cand.score then       -- full: the weakest goes
-                            dets(mwk) <= cand;
-                        end if;
-                        c_st <= C_NEXT;
-
-                    when C_NEXT =>
-                        if final_rd = '1' then
-                            final_rd <= '0';
-                            c_st     <= C_PUBLISH;
-                        else
-                            prev_v   <= '1';
-                            prev_par <= cur_par;
-                            c_st     <= C_WAIT;
-                        end if;
-
-                    when C_FINAL =>                         -- outputs of the last window
-                        if prev_v = '1' then
-                            final_rd <= '1';
-                            rd_cmd(16#08#);
-                            c_st <= C_POLL;
-                        else
+                    when C_FINAL =>                         -- no window left: until the core is idle
+                        final_rd <= '1';
+                        if p1_v = '0' then
                             c_st <= C_PUBLISH;
+                        elsif final_rd = '1' and st_idle = '1' then
+                            c_st <= C_LAST;
+                        elsif st_wait = '0' then
+                            rd_status;
+                        end if;
+
+                    when C_LAST =>                          -- the outputs of the last two windows
+                        if d_idle then
+                            if p2_v = '1' then
+                                p2_v <= '0';
+                                rd_outputs(not st_buf, p2_par);
+                            elsif p1_v = '1' then
+                                p1_v <= '0';
+                                rd_outputs(st_buf, p1_par);
+                            else
+                                c_st <= C_PUBLISH;
+                            end if;
                         end if;
 
                     when C_PUBLISH =>
@@ -886,6 +929,104 @@ begin
                         seq_r    <= seq_r + 1;
                         running  <= '0';
                         c_st     <= C_IDLE;
+                end case;
+
+                -- data: the outputs announced by rx_left, else STATUS (C_CHK reads for itself)
+                if avm_readdatavalid = '1' and rx_left = 0 and st_wait = '1' then
+                    st_wait <= '0';
+                    st_rdy  <= avm_readdata(4) or not avm_readdata(0);
+                    st_fill <= avm_readdata(3);
+                    st_idle <= not avm_readdata(0);
+                    st_buf  <= avm_readdata(2);
+                end if;
+
+                -- ---- Stage D: the outputs of a window, candidate, merging ----
+                case d_st is
+                    when D_IDLE =>
+                        if rx_left /= 0 and avm_readdatavalid = '1' then
+                            s := signed(avm_readdata(15 downto 0));
+                            if rx_left = NOUT then
+                                s_m1  <= s;
+                                s_m2  <= to_signed(-32768, 16);
+                                s_arg <= 0;
+                            elsif s > s_m1 then
+                                s_m2  <= s_m1;
+                                s_m1  <= s;
+                                s_arg <= NOUT - rx_left;
+                            elsif s > s_m2 then
+                                s_m2 <= s;
+                            end if;
+                            rx_left <= rx_left - 1;
+                            if rx_left = 1 then
+                                d_st <= D_EVAL;
+                            end if;
+                        end if;
+
+                    when D_EVAL =>
+                        mg := unsigned(resize(s_m1, 17) - resize(s_m2, 17));
+                        dbg_v <= '1';
+                        dbg_a <= to_unsigned(s_arg, 4);
+                        dbg_m <= mg;
+                        sz := to_unsigned(20 * LB(rx_par.lvl), 10);
+                        cand <= ('1', s_arg mod 10, rx_par.lvl,
+                                 to_unsigned((rx_par.wx + 14) * LB(rx_par.lvl), 11),
+                                 to_unsigned((rx_par.wy + 14) * LB(rx_par.lvl), 11),
+                                 sz, mg);
+                        if s_arg /= BG and mg >= min_margin then
+                            me    <= 0;
+                            mfree <= false;
+                            conf  <= (others => '0');
+                            d_st  <= D_MERGE;
+                        else
+                            d_st <= D_IDLE;
+                        end if;
+
+                    when D_MERGE =>                         -- one entry per cycle
+                        if dets(me).v = '1' then
+                            mx := umax(cand.size, dets(me).size);
+                            if cand.cx > dets(me).cx then dx := cand.cx - dets(me).cx;
+                            else dx := dets(me).cx - cand.cx; end if;
+                            if cand.cy > dets(me).cy then dy := cand.cy - dets(me).cy;
+                            else dy := dets(me).cy - cand.cy; end if;
+                            cfl := shift_left(resize(dx, 12), 1) < mx and shift_left(resize(dy, 12), 1) < mx;
+                        else
+                            cfl := false;
+                        end if;
+                        if cfl and (dets(me).score >= cand.score
+                                    or (dets(me).size > cand.size
+                                        and shift_left(resize(dets(me).score, 18), 1) >= cand.score)) then
+                            d_st <= D_IDLE;                 -- a stronger or larger one is listed: drop
+                        else
+                            conf(me) <= b2l(cfl);
+                            -- the first slot that is free or a conflict's
+                            if not mfree and (dets(me).v = '0' or cfl) then
+                                mfree <= true;
+                                mslot <= me;
+                            end if;
+                            -- the weakest entry (first of equal ones)
+                            if me = 0 or dets(me).score < mweak then
+                                mweak <= dets(me).score;
+                                mwk   <= me;
+                            end if;
+                            if me = MAX_DETS - 1 then
+                                d_st <= D_MERGE2;
+                            else
+                                me <= me + 1;
+                            end if;
+                        end if;
+
+                    when D_MERGE2 =>                        -- replace the conflicts, insert
+                        for e in 0 to MAX_DETS - 1 loop
+                            if conf(e) = '1' then
+                                dets(e).v <= '0';
+                            end if;
+                        end loop;
+                        if mfree then
+                            dets(mslot) <= cand;
+                        elsif mweak < cand.score then       -- full: the weakest goes
+                            dets(mwk) <= cand;
+                        end if;
+                        d_st <= D_IDLE;
                 end case;
             end if;
         end if;
