@@ -94,6 +94,9 @@ ADOPTED_CYCLES = 1223
 else
 STREAM_ARGS ?=
 endif
+# input vectors of the core's golden file: NETWORK_golden.txt next to the network (8-bit networks need
+# their own), else the engine's
+STREAM_GOLDEN ?= $(or $(wildcard $(ONNX:.onnx=_golden.txt)),nn/generated/golden.txt)
 STREAM_VHDL := build/vhdl-stream/NNCore.topEntity
 
 ifeq ($(CORE),stream)
@@ -151,9 +154,9 @@ $(STREAM_DIR)/.args: FORCE
 	@mkdir -p $(STREAM_DIR)
 	@echo '$(ONNX) $(STREAM_ARGS)' | cmp -s - $@ || echo '$(ONNX) $(STREAM_ARGS)' > $@
 
-$(STREAM_DIR)/NNCore.hs: $(STREAM_DIR)/.args $(ONNX) nn/generated/golden.txt
+$(STREAM_DIR)/NNCore.hs: $(STREAM_DIR)/.args $(ONNX) $(STREAM_GOLDEN)
 	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh generate $(abspath $(ONNX)) --out $(abspath $(STREAM_DIR)) \
-	  --top nncore --qnet --golden $(abspath nn/generated/golden.txt) $(STREAM_ARGS)
+	  --top nncore --qnet --golden $(abspath $(STREAM_GOLDEN)) $(STREAM_ARGS)
 	FIXFOLD=$(FIXFOLD) nn/tests/fixfold.sh --describe > $(STREAM_DIR)/fixfold.version
 
 stream:
@@ -163,7 +166,7 @@ stream:
 # fixfold (its docs/formats.md) against this project's references: hash, CYCLES, the C mock
 # core, and the same core as nn/generated-stream (nn/tests/fixfold_check.sh)
 fixfold-check:
-	FIXFOLD=$(FIXFOLD) ONNX=$(ONNX) STREAM_ARGS="$(STREAM_ARGS)" \
+	FIXFOLD=$(FIXFOLD) ONNX=$(ONNX) STREAM_ARGS="$(STREAM_ARGS)" STREAM_GOLDEN=$(STREAM_GOLDEN) \
 	  ADOPTED_HASH=$(ADOPTED_HASH) ADOPTED_CYCLES=$(ADOPTED_CYCLES) nn/tests/fixfold_check.sh
 
 $(BLOCKS_DIR)/.version: nn/silicon-brain.cabal nn/cabal.project
@@ -342,8 +345,10 @@ check-core: vhdl
 	./quartus/check_core.sh $(VHDL_DIR)
 
 CLK_MHZ ?= 100
+# cam_nn's number format: Q1.7 for an 8-bit search network (STREAM_ARGS with --bits 8 --frac 7)
+CAM_FRAC ?= $(if $(findstring --bits 8 --frac 7,$(STREAM_ARGS)),7,8)
 bitstream: vhdl
-	WITH_CAM=$(WITH_CAM) CLK_MHZ=$(CLK_MHZ) GHRD="$(GHRD)" GHRD_OUT=$(abspath $(GHRD_DIR)) ./quartus/build_ghrd.sh $(VHDL_DIR)
+	CAM_FRAC=$(CAM_FRAC) WITH_CAM=$(WITH_CAM) CLK_MHZ=$(CLK_MHZ) GHRD="$(GHRD)" GHRD_OUT=$(abspath $(GHRD_DIR)) ./quartus/build_ghrd.sh $(VHDL_DIR)
 
 timing:
 	cd $(GHRD_DIR) && quartus_sta -t ../../quartus/timing_report.tcl

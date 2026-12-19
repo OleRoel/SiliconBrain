@@ -115,7 +115,8 @@ rate is half of that at 25 MHz. On 2026-12-18 75 MHz was compared with 50 MHz th
 no outlier pixels in 8 frames, 19 of 19 digits and no false alarm in 100 searches, every frame searched;
 with at most 480 exposure rows (29.0 µs each) the gain went from 1.625× to 2.125×, and the noise from
 0.24 to 0.30 %. The whole-image search (`hw/cam/rtl/cam_search.vhd`) keeps up: 9.1 ms
-for a full sheet of 2607 windows at a system clock of 120 MHz, against 14.7 ms per frame. In 60 s on
+for a full sheet of 2607 windows at a system clock of 120 MHz, against 14.7 ms per frame; with the
+network in 8 bits and four pixels per cycle, 5.6 ms for 2465 windows (2026-12-18). In 60 s on
 the board at 50 MHz, 2746 frames arrived and 2745 searches ended (2026-12-17). Until then it took 24.7 ms and the sensor ran at 37.5 MHz;
 the core's two-pixel input, the search's second output buffer and its wider read of the image
 pyramid (eight blocks per cycle), the faster system clock and overlapping windows made the difference

@@ -22,6 +22,7 @@ entity cam_search_tb is
         DIR       : string  := "tb_r008";
         MARGIN    : natural := 384;
         THRESHOLD : natural := 96;
+        NNFRAC    : natural := 8;       -- nn_core's format: 8 (Q8.8) or 7 (Q1.7, four inputs per word)
         WAITRQ    : natural := 0;       -- > 0: pseudo-random waitrequest on about 1 in WAITRQ cycles
         RDLAT     : positive := 1       -- cycles from an accepted read to its data (more: an interconnect)
     );
@@ -87,6 +88,7 @@ begin
                  clk => clk, rd_lvl => rd_lvl, rd_y => rd_y, rd_x => rd_x, rd_data => rd_data);
 
     dut : entity work.cam_search
+        generic map(FRAC => NNFRAC, PACK => 2 + 2 * boolean'pos(NNFRAC = 7), SCORE_SHL => 4 * boolean'pos(NNFRAC = 7))
         port map(clk => clk, rst => rst, enable => enable, frame_pulse => frame_pulse,
                  threshold => to_unsigned(THRESHOLD, 8), min_margin => to_unsigned(MARGIN, 16),
                  lv_lvl => s_lvl, lv_y => s_y, lv_x => s_x, lv_data => rd_data,
@@ -237,7 +239,7 @@ begin
         wait until rising_edge(clk);
         frame_pulse <= '0';
         wait until seq = 1 or mismatch = '1' for 100 ms;
-        assert mismatch = '0' report "FAIL: mismatch (core is not 784 -> 11, Q8.8)" severity failure;
+        assert mismatch = '0' report "FAIL: mismatch (core is not 784 -> 11 in NNFRAC)" severity failure;
         assert seq = 1 report "FAIL: search did not finish" severity failure;
         report "search: " & integer'image(to_integer(n_run)) & " windows through the network, "
             & integer'image(to_integer(cycles)) & " cycles ("

@@ -26,6 +26,7 @@
 #define NNC_REG_CYCLES    0x001Cu /* RO  busy cycles of the last completed inference */
 #define NNC_REG_ARGMAX(b) (0x0020u + 4u * (unsigned)(b)) /* RO  first maximal output of buffer b */
 #define NNC_REG_COUNT     0x0028u /* RO  completed inferences (wraps at 2^32) */
+#define NNC_REG_FEATURES  0x002Cu /* RO  bit0 INPUT_PACKED4 (0x3800 + 4k, four inputs of 8 bits; used by cam_search) */
 /* RW: input i of the FILL buffer (reads only while idle) */
 #define NNC_INPUT(i)      (0x1000u + 4u * (unsigned)(i))
 /* RO: output o of buffer b, readable while the core runs on the other buffer */

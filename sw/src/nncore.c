@@ -38,7 +38,7 @@
 
 typedef struct {
     nn_hal  *hal;
-    uint32_t hash, n_in, n_out, frac, layers, lanes;
+    uint32_t hash, n_in, n_out, frac, bits, layers, lanes;
     uint32_t fill;    /* input buffer the next writes go to (mirrors STATUS.FILL) */
     uint32_t started; /* DONE_COUNT value once every started run has finished */
 } core_t;
@@ -49,13 +49,14 @@ static int raw_output;
 static uint32_t rd(core_t *c, uint32_t off) { return nn_hal_read32(c->hal, off); }
 static void wr(core_t *c, uint32_t off, uint32_t v) { nn_hal_write32(c->hal, off, v); }
 
-/* Same rounding as nn-train (NN.Fixed.toFixed): floor(x * 2^f + 0.5), saturated. */
+/* Same rounding as nn-train (NN.Fixed.toFixed): floor(x * 2^f + 0.5), saturated to the core's width. */
 static int32_t to_fixed(const core_t *c, double x)
 {
     double s = floor(x * ldexp(1.0, (int)c->frac) + 0.5);
     if (isnan(s)) return 0;
-    if (s > 32767.0) return 32767;
-    if (s < -32768.0) return -32768;
+    double hi = ldexp(1.0, (int)c->bits - 1) - 1;
+    if (s > hi) return (int32_t)hi;
+    if (s < -hi - 1) return (int32_t)(-hi - 1);
     return (int32_t)s;
 }
 
@@ -83,6 +84,8 @@ static int core_open(core_t *c, uint64_t base)
     c->n_in = rd(c, NNC_REG_NINPUTS);
     c->n_out = rd(c, NNC_REG_NOUTPUTS);
     c->frac = fmt & 0xFF;
+    c->bits = (fmt >> 8) & 0xFF;
+    if (c->bits < 2 || c->bits > 16) c->bits = 16;
     c->layers = (fmt >> 16) & 0xFF;
     c->lanes = (fmt >> 24) & 0xFF;
     if (c->n_in == 0 || c->n_in > NNC_MAX_INPUTS || c->n_out == 0 || c->n_out > NNC_MAX_OUTPUTS) {
@@ -587,6 +590,7 @@ static int cmd_bench(int argc, char **argv)
     static ref_net ref;
     if (ref_load(&ref, argv[0])) return 2;
     if (qnet_inputs(&ref) != 784) { fprintf(stderr, "error: network has %d inputs, MNIST needs 784\n", qnet_inputs(&ref)); return 2; }
+    if (ref.bits != 16) { fprintf(stderr, "error: bench computes in 16 bits, %s has %u\n", argv[0], ref.bits); return 2; }
     if (!qnet_dense_only(&ref)) { fprintf(stderr, "error: bench times dense layers with none / relu / leaky only (%s has convolutions, pooling or a table activation)\n", argv[0]); return 2; }
 
     fast_layer fl[QNET_MAX_OPS];
@@ -604,7 +608,7 @@ static int cmd_bench(int argc, char **argv)
     }
 
     /* Preload the images so only the inference itself is timed. */
-    core_t dummy = { .frac = ref.frac };
+    core_t dummy = { .frac = ref.frac, .bits = ref.bits };
     mnist_run m = { .c = &dummy, .limit = limit };
     if (!(m.f = fopen(argv[1], "r"))) { perror(argv[1]); return 2; }
     mnist_img *img = malloc(sizeof(mnist_img) * (size_t)limit);
@@ -840,7 +844,7 @@ static void cam_status(nn_hal *h, uint64_t base)
     if (st & CAM_ST_CONFLICT)
         printf("warning  : nn_core ran other inferences around a camera run (another nncore command?)\n");
     if (st & CAM_ST_MISMATCH)
-        printf("warning  : nn_core is not a 784-input Q8.8 network, camera frames are skipped\n");
+        printf("warning  : nn_core is not a 784-input network in the camera block's number format, camera frames are skipped\n");
 }
 
 /* Video frame rate from VIDEO_FRAMES, timed between two counter steps (~0.3 s); 0 = no video. */
@@ -1174,7 +1178,7 @@ static int cam_search(core_t *c, nn_hal *h, int argc, char **argv)
             break;
     }
     if (info & CAM_SEARCH_MISMATCH)
-        printf("MISMATCH: nn_core is not 784 -> 11 inputs/outputs in Q8.8\n");
+        printf("MISMATCH: nn_core is not 784 -> 11 inputs/outputs in the camera block's number format\n");
     if (!seq) {
         printf("no search finished yet\n");
         return 0;
@@ -1563,7 +1567,7 @@ int main(int argc, char **argv)
         printf("backend  : %s\n", nn_hal_backend());
         printf("base     : 0x%llx\n", (unsigned long long)base);
         printf("network  : hash 0x%08x, %u layer(s), %u inputs -> %u outputs\n", c.hash, c.layers, c.n_in, c.n_out);
-        printf("format   : Q%u.%u fixed point, 16 bit\n", 16 - c.frac, c.frac);
+        printf("format   : Q%u.%u fixed point, %u bit\n", c.bits - c.frac, c.frac, c.bits);
         printf("lanes    : %u parallel MACs\n", c.lanes);
         printf("status   : 0x%x, last run %u cycles\n", rd(&c, NNC_REG_STATUS), rd(&c, NNC_REG_CYCLES));
         if (cam < 0) printf("camera   : no camera block at 0x%llx\n", (unsigned long long)cam_base);

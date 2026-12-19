@@ -447,7 +447,7 @@ On the board:
 | 0x06C | FB_ADDR | RW | word `y*320 + x`: a write starts reading words FB_ADDR .. +2 of the preview buffer |
 | 0x070 | FB_DATA | RO | bit 31 READY; word FB_ADDR in [9:0], +1 in [19:10], +2 in [29:20] |
 | 0x074 | SEARCH_SEQ | RO | whole-image searches finished (CTRL bit7 SEARCH, `hw/cam/rtl/cam_search.vhd`) |
-| 0x078 | SEARCH_INFO | RO | [6:0] detections, bit8 BUSY, bit9 MISMATCH (core is not 784 → 11, Q8.8), [31:16] windows through the network |
+| 0x078 | SEARCH_INFO | RO | [6:0] detections, bit8 BUSY, bit9 MISMATCH (core is not 784 → 11 in the format cam_nn was built for: Q8.8, or Q1.7 with `CAM_FRAC=7`), [31:16] windows through the network |
 | 0x07C | SEARCH_CYCLES | RO | clk cycles of the last search |
 | 0x080 | SEARCH_MARGIN | RW | smallest margin best − second best of a detection, Q8.8 (default 384 = 1.5) |
 | 0x084 | DET_INDEX | RW | [5:0] entry of the list (48) for DET_A / DET_B |

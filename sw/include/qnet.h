@@ -5,7 +5,7 @@
  * pass, bit-exact with the cores (nn-train's engine, fixfold's stream core):
  *
  *   acc    = (bias << frac) + sum_i x[i] * w[o][i]      (exact, 64 bit here)
- *   result = saturate16 (acc >> frac)                   (arithmetic shift = floor)
+ *   result = saturate16 (acc >> frac)                   (arithmetic shift = floor; qnet 6: above)
  *   result = activation result
  *
  * File format (whitespace separated, '#' starts a comment line):
@@ -21,6 +21,8 @@
  *                             qnet 5: g groups (g divides c and o; g = c is depthwise):
  *                             o x (c/g) x k x k weights, output o sums over the input
  *                             channels (o / (o/g)) * c/g .. + c/g - 1
+ *                             qnet 6: the same, and a header entry "bits <b>": values of
+ *                             b < 16 bits, every layer but the last saturates to b bits
  *   pool <c> <h> <w> <k>      k x k max pooling, stride k, floor: c x (h/k) x (w/k)
  *   table <act> <n>           the table of a table activation (sigmoid, tanh), n = 1024 values:
  *                             v clamped to [-8, 8), entry (v + 8) in steps of 1/64 (qnet_table_index)
@@ -48,7 +50,7 @@
 #define QNET_MAX_OPS 16
 #define QNET_MAX_VALUES 65536 /* largest value between two operators */
 #define QNET_TABLE_SIZE 1024  /* entries of a sigmoid / tanh table */
-#define QNET_MAX_VERSION 5
+#define QNET_MAX_VERSION 6
 
 enum qnet_kind { QNET_DENSE, QNET_CONV, QNET_POOL };
 
@@ -64,6 +66,7 @@ typedef struct {
 
 typedef struct {
     unsigned frac, lanes, version;
+    unsigned bits; /* value width: 16, or less (qnet 6) */
     uint32_t hash;
     int32_t *table[2]; /* sigmoid, tanh (qnet 3; NULL if absent) */
     int n; /* operators */
@@ -108,6 +111,7 @@ static inline int qnet_load(qnet *q, const char *path)
 {
     memset(q, 0, sizeof(*q));
     q->lanes = 1;
+    q->bits = 16;
     FILE *f = fopen(path, "r");
     if (!f) { perror(path); return -1; }
     char key[32];
@@ -124,6 +128,7 @@ static inline int qnet_load(qnet *q, const char *path)
         }
         if (!strcmp(key, "layers")) { ok = fscanf(f, "%*d") == 0; continue; }
         if (!strcmp(key, "frac")) { ok = fscanf(f, "%u", &q->frac) == 1; continue; }
+        if (!strcmp(key, "bits")) { ok = fscanf(f, "%u", &q->bits) == 1 && q->bits >= 2 && q->bits <= 16; continue; }
         if (!strcmp(key, "hash")) { ok = fscanf(f, "%x", &q->hash) == 1; continue; }
         if (!strcmp(key, "lanes")) { ok = fscanf(f, "%u", &q->lanes) == 1 && q->lanes >= 1; continue; }
         if (!strcmp(key, "table")) {
@@ -184,10 +189,17 @@ static inline int qnet_table_index(unsigned frac, int32_t v)
     return frac >= 6 ? off >> (frac - 6) : off << (6 - frac);
 }
 
-static inline int32_t qnet_finish(const qnet *q, int act, int64_t acc)
+/* v saturated to b bits */
+static inline int32_t qnet_sat(int64_t v, unsigned b)
 {
-    int64_t s = acc >> q->frac; /* arithmetic shift (gcc), like Haskell's shiftR */
-    int32_t v = s > 32767 ? 32767 : s < -32768 ? -32768 : (int32_t)s;
+    int32_t hi = (int32_t)((1u << (b - 1)) - 1);
+    return v > hi ? hi : v < -hi - 1 ? -hi - 1 : (int32_t)v;
+}
+
+/* bits: the operator's output width (16 for the last one) */
+static inline int32_t qnet_finish(const qnet *q, int act, int64_t acc, unsigned bits)
+{
+    int32_t v = qnet_sat(acc >> q->frac, bits); /* arithmetic shift (gcc), like Haskell's shiftR */
     if (act == NNC_ACT_SIGMOID || act == NNC_ACT_TANH)
         return q->table[act - NNC_ACT_SIGMOID][qnet_table_index(q->frac, v)];
     return nnc_act_apply(act, v);
@@ -198,15 +210,18 @@ static inline void qnet_forward(const qnet *q, const int32_t *in, int32_t *out)
 {
     static int32_t buf[2][QNET_MAX_VALUES];
     const int32_t *x = in;
+    int last = q->n - 1;
+    while (last > 0 && q->op[last].kind == QNET_POOL) last--; /* the last layer with multipliers */
     for (int l = 0; l < q->n; l++) {
         const qnet_op *L = &q->op[l];
+        unsigned bits = l == last ? 16 : q->bits;
         int32_t *y = (l == q->n - 1) ? out : buf[l & 1];
         if (L->kind == QNET_DENSE) {
             for (int o = 0; o < L->n_out; o++) {
                 int64_t acc = (int64_t)L->b[o] * (1LL << q->frac);
                 const int32_t *wr = L->wt + (long)o * L->n_in;
                 for (int i = 0; i < L->n_in; i++) acc += (int64_t)x[i] * wr[i];
-                y[o] = qnet_finish(q, L->act, acc);
+                y[o] = qnet_finish(q, L->act, acc, bits);
             }
         } else if (L->kind == QNET_CONV) {
             int ho = L->h + 2 * L->p - L->k + 1, wo = L->w + 2 * L->p - L->k + 1;
@@ -227,7 +242,7 @@ static inline void qnet_forward(const qnet *q, const int32_t *in, int32_t *out)
                                            * L->wt[((o * cg + c) * L->k + i) * L->k + j];
                                 }
                             }
-                        y[(o * ho + yy) * wo + xx] = qnet_finish(q, L->act, acc);
+                        y[(o * ho + yy) * wo + xx] = qnet_finish(q, L->act, acc, bits);
                     }
         } else {
             int ho = L->h / L->k, wo = L->w / L->k;

@@ -26,10 +26,10 @@
 --      Otherwise r = max(hi - lo, MIN_RANGE), m = floor(255 * 2^16 / r) (ROM)
 --   B  per block d = min(hi - x, r) (0 outside the frame), v = (d * m) >> 16,
 --      0 if v < threshold, q = NORM(v) (the training normalisation, Q8.8, as
---      cam_nn_feeder 2c); two q per word into one of two output buffers
---      (392 words each), so B fills one while C writes the other to the core
---   C  the Avalon-MM master: writes the 392 words to nn_core's INPUT_PACKED
---      (FILL buffer), waits until the core has read the inputs of the window
+--      cam_nn_feeder 2c); PACK q per word into one of two output buffers
+--      (784 / PACK words each), so B fills one while C writes the other to the core
+--   C  the Avalon-MM master: writes these words to nn_core's INPUT_PACKED
+--      (PACK = 2) or INPUT_PACKED4 (PACK = 4) (FILL buffer), waits until the core has read the inputs of the window
 --      before (STATUS.READY) and STARTs it with OVERLAP, so two windows are in
 --      the core at a time. START k also says that window k - 2 is finished: its
 --      11 outputs are read next, one per cycle (they stay until those of k
@@ -48,7 +48,13 @@
 -- A search starts at a frame end (frame_pulse) while enable = '1' and runs
 -- to its end; then the list is published (seq, count, det_a/det_b) and the
 -- next frame end starts the next search. Before each search C checks that
--- the core has 784 inputs, 11 outputs and FRAC fractional bits ('mismatch').
+-- the core has 784 inputs, 11 outputs and FRAC fractional bits, with PACK = 4
+-- also FEATURES bit 0 (INPUT_PACKED4: an nn_core of 8 bits) ('mismatch').
+--
+-- PACK = 4 (FRAC = 7, Q1.7): four blocks per cycle through B and C instead of two;
+-- NORM(255) = 127. Such a network's scores have a unit of their own:
+-- one step is 2^SCORE_SHL / 256, so margins are shifted left by SCORE_SHL
+-- and everything outside (min_margin, det_b, dbg_margin) stays Q8.8.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -56,7 +62,9 @@ use work.cam_search_pkg.all;
 
 entity cam_search is
     generic(
-        FRAC         : natural := 8;
+        FRAC         : natural := 8;        -- nn_core's fractional bits (7 with PACK = 4)
+        PACK         : positive := 2;       -- inputs per bus word: 2 of 16 bits or 4 of 8 bits
+        SCORE_SHL    : natural := 0;        -- a step of the core's outputs = 2^SCORE_SHL / 256
         PAD          : natural := 7;
         MIN_CONTRAST : natural := 256;      -- of 1023
         MIN_RANGE    : natural := 16;
@@ -110,7 +118,11 @@ architecture rtl of cam_search is
     attribute multstyle of rtl : architecture is "logic";
     constant GRID : positive := 28;
     constant NPIX : positive := GRID * GRID;
-    constant NW   : positive := NPIX / 2;           -- packed words
+    constant NW   : positive := NPIX / PACK;        -- packed words
+    constant QW   : positive := 32 / PACK;          -- bits per input
+    constant SPW  : positive := 8 / PACK;           -- output words per window buffer word
+    constant A_IN : natural  := 16#3000# + 16#800# * boolean'pos(PACK = 4);   -- INPUT_PACKED / INPUT_PACKED4
+    constant NCHK : natural  := 2 + boolean'pos(PACK = 4);                    -- last check of C_CHK
     constant GPR  : positive := (GRID + 7) / 8;     -- groups of eight blocks per window row (A reads one per
                                                     -- cycle; the last one of a row is half outside the window)
     constant NG   : positive := GRID * GPR;         -- groups per window
@@ -167,12 +179,18 @@ architecture rtl of cam_search is
     end function;
     constant M_ROM : m_rom_t := m_table;
 
-    type norm_t is array (0 to 255) of unsigned(15 downto 0);
+    type norm_t is array (0 to 255) of unsigned(QW - 1 downto 0);
     function norm_table return norm_t is
         variable t : norm_t;
+        variable q : natural;
     begin
         for v in 0 to 255 loop
-            t(v) := to_unsigned((2 ** FRAC * (10000 * v + 25245) + 1262250) / 2524500, 16);
+            if PACK = 4 then                        -- 127 (v / 252.45 + 0.01) / 1.0201: full scale
+                q := (254 * (10000 * v + 25245) + 2575245) / 5150490;
+            else
+                q := (2 ** FRAC * (10000 * v + 25245) + 1262250) / 2524500;
+            end if;
+            t(v) := to_unsigned(q, QW);
         end loop;
         return t;
     end function;
@@ -188,7 +206,7 @@ architecture rtl of cam_search is
     signal wb_ra        : natural range 0 to NWB * WBA - 1 := 0;
     signal wb_q         : std_logic_vector(87 downto 0) := (others => '0');
 
-    -- output buffer: two banks of NW packed Q8.8 words
+    -- output buffer: two banks of NW packed words
     type ob_t is array (0 to 2 * NW - 1) of std_logic_vector(31 downto 0);
     signal ob           : ob_t;
     signal ob_we        : std_logic := '0';
@@ -279,16 +297,19 @@ architecture rtl of cam_search is
     type b_state_t is (B_IDLE, B_RUN, B_DRAIN);
     signal b_st         : b_state_t := B_IDLE;
     signal bbank        : natural range 0 to NWB - 1 := 0;
-    signal brow         : natural range 0 to GRID - 1 := 0;      -- window row and block pair of bp
-    signal bcol         : natural range 0 to GRID / 2 - 1 := 0;
-    signal b0_s, b1_s   : natural range 0 to 3 := 0;             -- pair within the word
+    signal brow         : natural range 0 to GRID - 1 := 0;      -- window row and group of PACK blocks of bp
+    signal bcol         : natural range 0 to GRID / PACK - 1 := 0;
+    signal b0_s, b1_s   : natural range 0 to SPW - 1 := 0;       -- group of PACK blocks within the word
     signal bp           : natural range 0 to NW := 0;
     signal bpar         : par_t := PAR0;
     signal b0_v, b1_v, b2_v, b3_v, b4_v : std_logic := '0';
     signal b0_i, b1_i, b2_i, b3_i, b4_i : natural range 0 to NW - 1 := 0;
-    signal b2_de, b2_do : unsigned(9 downto 0) := (others => '0');
-    signal b3_pe, b3_po : unsigned(29 downto 0) := (others => '0');
-    signal b4_ve, b4_vo : unsigned(7 downto 0) := (others => '0');
+    type bd_t is array (0 to PACK - 1) of unsigned(9 downto 0);
+    type bm_t is array (0 to PACK - 1) of unsigned(29 downto 0);
+    type bv_t is array (0 to PACK - 1) of unsigned(7 downto 0);
+    signal b2_d         : bd_t := (others => (others => '0'));
+    signal b3_p         : bm_t := (others => (others => '0'));
+    signal b4_q         : bv_t := (others => (others => '0'));
 
     -- stage C
     constant POLL_AT    : natural := NW - 3;        -- STATUS is read after this word
@@ -300,7 +321,7 @@ architecture rtl of cam_search is
     signal m_write      : std_logic := '0';
     signal m_wdata      : std_logic_vector(31 downto 0) := (others => '0');
     signal m_wait       : std_logic := '0';          -- read issued, waiting for data
-    signal chk_i        : natural range 0 to 2 := 0;
+    signal chk_i        : natural range 0 to 3 := 0;
     signal cw           : natural range 0 to NW := 0;
     signal adv          : std_logic;                -- C puts word cw + 1 on the bus
     signal polled       : std_logic := '0';         -- STATUS read during the writes of this window
@@ -597,10 +618,9 @@ begin
 
     -- ---- Stage B: stretch, threshold, normalise into the output buffer ---------------
     stage_b : process(clk)
-        variable xe, xo   : unsigned(9 downto 0);
-        variable dd_e, dd_o : unsigned(9 downto 0);
-        variable ve, vo   : unsigned(7 downto 0);
-        variable wbe_q, wbo_q : std_logic_vector(10 downto 0);
+        variable x    : unsigned(9 downto 0);
+        variable v    : unsigned(7 downto 0);
+        variable w    : std_logic_vector(10 downto 0);
     begin
         if rising_edge(clk) then
             ob_we     <= '0';
@@ -612,37 +632,29 @@ begin
             b4_v <= b3_v; b4_i <= b3_i;
             b1_v <= b0_v; b1_i <= b0_i; b1_s <= b0_s;
             b0_v <= '0';
-            if b1_v = '1' then
-                -- blocks 2 b1_i and 2 b1_i + 1: pair b1_s of the word
-                wbe_q := wb_q(22 * b1_s + 10 downto 22 * b1_s);
-                wbo_q := wb_q(22 * b1_s + 21 downto 22 * b1_s + 11);
-                xe := unsigned(wbe_q(9 downto 0));
-                xo := unsigned(wbo_q(9 downto 0));
-                if wbe_q(10) = '1' then
-                    if bpar.hi - xe < bpar.r then dd_e := bpar.hi - xe; else dd_e := bpar.r; end if;
-                else
-                    dd_e := (others => '0');
+            for k in 0 to PACK - 1 loop
+                if b1_v = '1' then                  -- block PACK b1_i + k: group b1_s of the word
+                    w := wb_q(11 * (PACK * b1_s + k) + 10 downto 11 * (PACK * b1_s + k));
+                    x := unsigned(w(9 downto 0));
+                    if w(10) = '0' then
+                        b2_d(k) <= (others => '0');
+                    elsif bpar.hi - x < bpar.r then
+                        b2_d(k) <= bpar.hi - x;
+                    else
+                        b2_d(k) <= bpar.r;
+                    end if;
                 end if;
-                if wbo_q(10) = '1' then
-                    if bpar.hi - xo < bpar.r then dd_o := bpar.hi - xo; else dd_o := bpar.r; end if;
-                else
-                    dd_o := (others => '0');
+                b3_p(k) <= b2_d(k) * bpar.m;
+                v := b3_p(k)(23 downto 16);
+                if v < threshold then v := (others => '0'); end if;
+                b4_q(k) <= v;
+                if b4_v = '1' then
+                    ob_wd(QW * k + QW - 1 downto QW * k) <= std_logic_vector(NORM(to_integer(b4_q(k))));
                 end if;
-                b2_de <= dd_e;
-                b2_do <= dd_o;
-            end if;
-            b3_pe <= b2_de * bpar.m;
-            b3_po <= b2_do * bpar.m;
-            ve := b3_pe(23 downto 16);
-            vo := b3_po(23 downto 16);
-            if ve < threshold then ve := (others => '0'); end if;
-            if vo < threshold then vo := (others => '0'); end if;
-            b4_ve <= ve;
-            b4_vo <= vo;
+            end loop;
             if b4_v = '1' then
                 ob_we <= '1';
                 ob_wa <= obw * NW + b4_i;
-                ob_wd <= std_logic_vector(NORM(to_integer(b4_vo))) & std_logic_vector(NORM(to_integer(b4_ve)));
             end if;
 
             if rst = '1' then
@@ -666,9 +678,9 @@ begin
                             b_st <= B_RUN;
                         end if;
                     when B_RUN =>
-                        wb_ra <= bbank * WBA + brow * GPR + bcol / 4;
-                        b0_s  <= bcol mod 4;
-                        if bcol = GRID / 2 - 1 then
+                        wb_ra <= bbank * WBA + brow * GPR + bcol / SPW;
+                        b0_s  <= bcol mod SPW;
+                        if bcol = GRID / PACK - 1 then
                             bcol <= 0;
                             if brow < GRID - 1 then brow <= brow + 1; end if;
                         else
@@ -781,11 +793,12 @@ begin
                             c_st     <= C_CHK;
                         end if;
 
-                    when C_CHK =>                           -- NINPUTS, NOUTPUTS, FORMAT
+                    when C_CHK =>                           -- NINPUTS, NOUTPUTS, FORMAT, FEATURES
                         if rd_done then
                             if (chk_i = 0 and unsigned(avm_readdata) /= NPIX)
                                or (chk_i = 1 and unsigned(avm_readdata) /= NOUT)
-                               or (chk_i = 2 and unsigned(avm_readdata(7 downto 0)) /= FRAC) then
+                               or (chk_i = 2 and unsigned(avm_readdata(7 downto 0)) /= FRAC)
+                               or (chk_i = 3 and avm_readdata(0) = '0') then
                                 mism    <= '1';
                                 running <= '0';
                                 c_st    <= C_IDLE;
@@ -795,6 +808,9 @@ begin
                             elsif chk_i = 1 then
                                 chk_i <= 2;
                                 rd_cmd(16#18#);
+                            elsif chk_i < NCHK then
+                                chk_i <= 3;
+                                rd_cmd(16#2C#);
                             else
                                 mism    <= '0';
                                 p1_v    <= '0';
@@ -820,10 +836,10 @@ begin
                         cur_par <= par_ob(obr);
                         polled  <= '0';
                         st_rdy  <= '0';
-                        wr_cmd(16#3000#, ob_q);
+                        wr_cmd(A_IN, ob_q);
                         c_st <= C_WR;
 
-                    when C_WR =>                            -- 392 INPUT_PACKED writes, one per cycle:
+                    when C_WR =>                            -- NW input writes, one per cycle:
                         if avm_waitrequest = '0' then       -- ob_q holds word cw + 1 (ob_ra)
                             if cw = POLL_AT and polled = '0' then
                                 m_write <= '0';
@@ -841,14 +857,14 @@ begin
                                     c_st <= C_POLL;
                                 end if;
                             else
-                                wr_cmd(16#3000# + 4 * (cw + 1), ob_q);
+                                wr_cmd(A_IN + 4 * (cw + 1), ob_q);
                                 cw <= cw + 1;
                             end if;
                         end if;
 
                     when C_WRP =>                           -- STATUS on the bus, then the next word
                         if avm_waitrequest = '0' then
-                            wr_cmd(16#3000# + 4 * (cw + 1), ob_q);
+                            wr_cmd(A_IN + 4 * (cw + 1), ob_q);
                             cw   <= cw + 1;
                             c_st <= C_WR;
                         end if;
@@ -964,6 +980,11 @@ begin
 
                     when D_EVAL =>
                         mg := unsigned(resize(s_m1, 17) - resize(s_m2, 17));
+                        if shift_right(mg, 17 - SCORE_SHL) /= 0 then
+                            mg := (others => '1');
+                        else
+                            mg := shift_left(mg, SCORE_SHL);
+                        end if;
                         dbg_v <= '1';
                         dbg_a <= to_unsigned(s_arg, 4);
                         dbg_m <= mg;

@@ -105,6 +105,11 @@ if [ "$WITH_CAM" = 1 ]; then
   cp -r "$ROOT/hw/cam/ip" "$ROOT/hw/cam/rtl" "$CAMDIR/"
   # I2C dividers and power-up times count this clock
   [ "$CLK_MHZ" = 100 ] || sed -i "s/CLK_HZ         : positive := 100_000_000/CLK_HZ         : positive := ${CLK_MHZ}_000_000/" "$CAMDIR/rtl/cam_nn.vhd"
+  # an nn_core of 8 bits (Q1.7): cam_nn's number format
+  if [ "${CAM_FRAC:-8}" != 8 ]; then
+    sed -i "s/FRAC           : natural  := 8;/FRAC           : natural  := ${CAM_FRAC};/" "$CAMDIR/rtl/cam_nn.vhd"
+    grep -q "FRAC           : natural  := ${CAM_FRAC};" "$CAMDIR/rtl/cam_nn.vhd" || { echo "CAM_FRAC: cam_nn.vhd not changed" >&2; exit 1; }
+  fi
 fi
 
 cd "$OUT"

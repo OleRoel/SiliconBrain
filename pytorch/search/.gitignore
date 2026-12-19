@@ -24,6 +24,8 @@ runs/*
 !runs/hw_evalL_realdct8.txt
 !runs/mag6_32.onnx
 !runs/mag6_32.pt
+!runs/mag6_32_q8.onnx
+!runs/mag6_32_q8_golden.txt
 !runs/mag6_32.log
 !runs/hw_evalL_mag6_32.txt
 grabs/train17/*

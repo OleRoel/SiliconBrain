@@ -524,7 +524,7 @@ uint32_t nn_hal_read32(nn_hal *h, uint32_t off)
     case NNC_REG_FORMAT: {
         uint32_t layers = 0; /* dense layers and convolutions, as the cores count them */
         for (int l = 0; l < h->net.n; l++) layers += h->net.op[l].kind != QNET_POOL;
-        return h->net.frac | (16u << 8) | (layers << 16) | (h->net.lanes << 24);
+        return h->net.frac | (h->net.bits << 8) | (layers << 16) | (h->net.lanes << 24);
     }
     case NNC_REG_CYCLES:   return h->cycles;
     case NNC_REG_ARGMAX(0): return h->argmax[0];
@@ -540,12 +540,12 @@ void nn_hal_write32(nn_hal *h, uint32_t off, uint32_t v)
     int n_in = qnet_inputs(&h->net);
     if (off >= NNC_INPUT(0) && off < NNC_INPUT(n_in)) {
         /* The hardware stores the low 16 bits (sign-extended on read). */
-        h->input[h->fill][(off - NNC_INPUT(0)) / 4] = (int16_t)(v & 0xFFFF);
+        h->input[h->fill][(off - NNC_INPUT(0)) / 4] = qnet_sat((int16_t)(v & 0xFFFF), h->net.bits);
     } else if (off >= NNC_INPUT_PACKED(0) && off < NNC_INPUT_PACKED((n_in + 1) / 2)) {
         int k = (int)(off - NNC_INPUT_PACKED(0)) / 4;
-        h->input[h->fill][2 * k] = (int16_t)(v & 0xFFFF);
+        h->input[h->fill][2 * k] = qnet_sat((int16_t)(v & 0xFFFF), h->net.bits);
         if (2 * k + 1 < n_in)
-            h->input[h->fill][2 * k + 1] = (int16_t)(v >> 16);
+            h->input[h->fill][2 * k + 1] = qnet_sat((int16_t)(v >> 16), h->net.bits);
     } else if (off == NNC_REG_CTRL && (v & NNC_CTRL_START)) {
         compute(h);
     }

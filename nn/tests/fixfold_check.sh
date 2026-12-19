@@ -21,6 +21,7 @@ FIXFOLD=${FIXFOLD-}
 export FIXFOLD
 ONNX=${ONNX:-nn/cnn/network.onnx}
 STREAM_ARGS=${STREAM_ARGS-}
+STREAM_GOLDEN=${STREAM_GOLDEN:-nn/generated/golden.txt}
 ADOPTED_HASH=${ADOPTED_HASH-}
 ADOPTED_CYCLES=${ADOPTED_CYCLES-}
 OUT=build/fixfold-check
@@ -34,7 +35,7 @@ echo "== 1. generate $ONNX $STREAM_ARGS"
 # shellcheck disable=SC2086  # STREAM_ARGS is a list of arguments
 nn/tests/fixfold.sh generate "$(realpath "$ONNX")" \
     --out "$(realpath "$OUT")" --top nncore --qnet \
-    --golden "$(realpath nn/generated/golden.txt)" $STREAM_ARGS > "$OUT/generate.log" 2>&1 \
+    --golden "$(realpath "$STREAM_GOLDEN")" $STREAM_ARGS > "$OUT/generate.log" 2>&1 \
   || { tail -20 "$OUT/generate.log"; echo "FAIL: fixfold generate"; exit 1; }
 grep -E '^Q[0-9]' "$OUT/generate.log" | sed 's/^/  /'
 

@@ -155,7 +155,8 @@ entity cam_nn is
         BLOCK_LOG2     : positive := 4;           -- 16x16 blocks
         GEOM_PIXELS    : natural  := 640;
         GEOM_LINES     : natural  := 480;
-        FRAC           : natural  := 8;           -- nn_core number format (Q8.8)
+        FRAC           : natural  := 8;           -- nn_core number format: 8 = Q8.8; 7 = Q1.7 (a search
+                                                  -- network of 8 bits, 16 score steps = 1.0)
         HDMI_I2C_HZ    : positive := 100_000;
         HDMI_POWERUP   : positive := 24_000_000;  -- 200 ms before the first ADV7513 access
         HDMI_POLL      : positive := 30_000_000;  -- 250 ms between ADV7513 status polls
@@ -207,6 +208,9 @@ architecture rtl of cam_nn is
     attribute multstyle of rtl : architecture is "logic";
     constant GRID   : positive := 28;
     constant SUM_W  : positive := 12 + 2 * BLOCK_LOG2;
+    -- an nn_core of 8 bits: four inputs per bus word; its score steps of 1/16 to the registers' Q8.8
+    constant PACK      : positive := 2 + 2 * boolean'pos(FRAC = 7);
+    constant SCORE_SHL : natural  := 4 * boolean'pos(FRAC = 7);
     constant CAM_ID : std_logic_vector(31 downto 0) := x"43414D31";
 
     subtype sum_t is unsigned(SUM_W - 1 downto 0);
@@ -371,6 +375,7 @@ architecture rtl of cam_nn is
     signal multi       : std_logic := '0';
     signal f_digits    : std_logic_vector(31 downto 0);
     signal min_margin  : unsigned(15 downto 0) := to_unsigned(640, 16);
+    signal f_margin    : unsigned(15 downto 0);                           -- in the core's score steps
     signal f_unsure    : std_logic;
     signal cal_req     : std_logic := '0';
     signal cal_busy    : std_logic;
@@ -487,13 +492,14 @@ begin
             rd_bank => sum_bank, rd_addr => sum_addr, rd_data => sum_data
         );
 
+    f_margin <= shift_right(min_margin, SCORE_SHL);
     feeder : entity work.cam_nn_feeder
         generic map(SUM_W => SUM_W, GRID => GRID, FRAC => FRAC)
         port map(
             clk => clk, rst => reset,
             feed => s_feed, manual => manual, center => center, scale => scale, multi => multi, black => black, white => white,
             min_range => min_range, threshold => threshold, min_side => min_digit, min_contrast => min_contr,
-            flat => flat, cal_req => cal_req, cal_busy => cal_busy, min_margin => min_margin,
+            flat => flat, cal_req => cal_req, cal_busy => cal_busy, min_margin => f_margin,
             g_we => g_we, g_wa => g_wa, g_wd => g_wd, g_raddr => g_idx, g_rdata => g_rdata,
             gw_we => gw_we, gw_a => gw_a, gw_d => gw_d,
             lev_ready => lev_ready, lev_min => lev_min, lev_max => lev_max,
@@ -527,7 +533,7 @@ begin
                  clk => clk, rd_lvl => lv_lvl, rd_y => lv_y, rd_x => lv_x, rd_data => lv_data);
 
     searcher : entity work.cam_search
-        generic map(FRAC => FRAC, MAX_DETS => SEARCH_DETS)
+        generic map(FRAC => FRAC, PACK => PACK, SCORE_SHL => SCORE_SHL, MAX_DETS => SEARCH_DETS)
         port map(
             clk => clk, rst => reset, enable => s_en, frame_pulse => s_frame,
             threshold => threshold, min_margin => s_margin,

@@ -23,12 +23,21 @@ CENTER_H=8 uv run python search/scripts/hw_eval.py search/runs/mag6_32.pt --marg
 uv run python search/scripts/hw_model.py search/runs/mag6_32.pt search/grabs/real/r010.pgm OUTDIR
 ```
 
-Build the core from the repository root with
+The same network in 8 bits (Q1.7), `runs/mag6_32_q8.onnx`: `scripts/quant8.py make` rescales inputs,
+activations and weights per channel so that they fill the 8 bits (ReLU and max pooling commute with
+positive factors), without retraining: real sheets 106/107 with 19 false alarms, as in Q8.8 (106, 20).
+The core takes four pixels per cycle and needs 92 DSP blocks instead of 162; a sheet of 2,465 windows
+took 5.6 ms on the board (2026-12-18) instead of 8.7 ms. The frame rate stays the camera's 68 per second.
+Build it with
+`make bitstream CORE=stream CLK_MHZ=120 ONNX=pytorch/search/runs/mag6_32_q8.onnx STREAM_ARGS="--bits 8 --frac 7 --in-beat 4 --pe 6,18,32,11 --simd 9,9,9,4"`;
+it needs fixfold >= 0.4 and fixfold-blocks >= 0.1.6 (INPUT_PACKED4), which `nn/silicon-brain.cabal` requires.
+`quant8.py tb` writes the testbench's files (`cam_search_tb -gNNFRAC=7`).
+
+Build the 16-bit core from the repository root with
 `make bitstream CORE=stream CLK_MHZ=120 ONNX=pytorch/search/runs/mag6_32.onnx STREAM_ARGS="--in-beat 2 --pe 6,18,32,11 --simd 9,9,6,4"`
 (`--in-beat 2`: two pixels per cycle; 162 DSP blocks; a full sheet of 2607 windows takes 9.1 ms, so
-every camera frame is searched, 68 per second with the sensor at 75 MHz). `nn/silicon-brain.cabal`
-requires the versions this needs: fixfold >= 0.3 (`--in-beat 2`) and fixfold-blocks >= 0.1.5
-(overlapping runs, below).
+every camera frame is searched, 68 per second with the sensor at 75 MHz). It needs fixfold >= 0.3
+(`--in-beat 2`) and fixfold-blocks >= 0.1.5 (overlapping runs, below).
 
 Until 2026-12-17 `cam_search` started a window only when the core was idle, so the time per window
 followed the core's **latency**, not its throughput. With two pixels per cycle the latency is 443 cycles
